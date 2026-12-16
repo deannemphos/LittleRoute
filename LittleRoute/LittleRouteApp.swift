@@ -49,6 +49,15 @@ extension EnvironmentValues {
 
 @main
 struct LittleRouteApp: App {
+    @Environment(\.scenePhase) private var scenePhase
+    @AppStorage("adaptationEnabled") private var adaptationEnabled = false
+    @AppStorage("backgroundAdaptationEnabled") private var backgroundAdaptationEnabled = false
+    @AppStorage("contextLocked") private var contextLocked = false
+    @AppStorage("lowEnergy") private var lowEnergy = false
+    @AppStorage("zoneDwell") private var dwell = 30.0
+    @AppStorage("musicTransition") private var transition = MusicTransition.fade
+    @State private var lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
+    @State private var idle = false
 
     // MARK: - App-scoped services
     //
@@ -101,7 +110,7 @@ struct LittleRouteApp: App {
         // WeatherKitProvider() — a default argument that opens a network client
         // is a live dependency hiding in a signature. This is the one place a
         // real one gets built; tests pass nil.
-        let handler = LocationHandler(automaticallyStarts: !PlaybackCoordinator.isTesting)
+        let handler = LocationHandler()
         let detector: ContextDetector
         #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("--zones-fixture") {
@@ -115,7 +124,7 @@ struct LittleRouteApp: App {
         #else
         detector = ContextDetector(poiProvider: handler, weatherProvider: WeatherKitProvider())
         #endif
-        let coordinator = PlaybackCoordinator(detector: detector, audio: AudioPlayerManager.shared,
+        let coordinator = PlaybackCoordinator(detector: detector, audio: AudioPlayerManager.shared, location: handler,
                                               modelContext: container.mainContext, storeHealth: health)
         _locationHandler = State(initialValue: handler)
         _contextDetector = State(initialValue: detector)
@@ -182,9 +191,18 @@ struct LittleRouteApp: App {
         }
     }
 
+    private var adaptationPolicy: AdaptationPolicy {
+        AdaptationPolicy(enabled: adaptationEnabled, backgroundEnabled: backgroundAdaptationEnabled,
+                         locked: contextLocked, inBackground: scenePhase == .background,
+                         authorization: locationHandler.authorizationStatus,
+                         precise: !locationHandler.hasReducedAccuracy, lowEnergy: lowEnergy || lowPower,
+                         idle: idle, hasMusic: AudioPlayerManager.shared.hasLibrarySongs,
+                         dwell: dwell, transition: transition)
+    }
+
     var body: some Scene {
         WindowGroup {
-            ContentView()
+            ContentView(idle: $idle)
                 // Both types carry the @Observable macro now, which is the
                 // Observable conformance the single-argument .environment(_:)
                 // wants — so these are no longer .environmentObject. ContentView
@@ -192,19 +210,28 @@ struct LittleRouteApp: App {
                 .environment(locationHandler)
                 .environment(contextDetector)
                 .environment(\.modelStoreHealth, storeHealth)
-                .task {
-                    // State is installed here; App.init can run for discarded values.
-                    if !PlaybackCoordinator.isTesting {
-                        playbackCoordinator.start()
-                        locationHandler.startLocationUpdates()
+                .environment(\.effectsEnabled, !lowEnergy && !lowPower)
+                .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange)) { _ in
+                    lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
+                }
+                .onChange(of: adaptationPolicy, initial: true) { previous, current in
+                    guard !PlaybackCoordinator.isTesting else { return }
+                    playbackCoordinator.update(current)
+                    if current.enabled && !previous.enabled {
+                        locationHandler.requestLocationAuthorization()
                     }
-                    #if DEBUG
+                    if current.enabled && current.backgroundEnabled && !previous.backgroundEnabled {
+                        locationHandler.requestBackgroundAuthorization()
+                    }
+                }
+                #if DEBUG
+                .task {
                     if PlaybackCoordinator.isTesting, let previewProvider {
                         previewProvider.start()
                         contextDetector.start()
                     }
-                    #endif
                 }
+                #endif
         }
         .modelContainer(sharedModelContainer)
     }

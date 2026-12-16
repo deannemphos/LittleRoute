@@ -7,7 +7,7 @@ struct SettingsView: View {
 
     var body: some View {
         TabView {
-            EqualizerSettingsView()
+            PlaybackSettingsView(contextDetector: contextDetector, locationHandler: locationHandler)
                 .tabItem { Label("Settings", systemImage: "gearshape") }
             CustomPlacesView(contextDetector: contextDetector, locationHandler: locationHandler)
                 .tabItem { Label("Places", systemImage: "mappin.and.ellipse") }
@@ -15,13 +15,46 @@ struct SettingsView: View {
     }
 }
 
-private struct EqualizerSettingsView: View {
+private struct PlaybackSettingsView: View {
+    let contextDetector: ContextDetector
+    let locationHandler: LocationHandler
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @AppStorage(AppTheme.storageKey) private var theme = AppTheme.minimal
+    @AppStorage("adaptationEnabled") private var adaptationEnabled = false
+    @AppStorage("backgroundAdaptationEnabled") private var backgroundAdaptationEnabled = false
+    @AppStorage("lowEnergy") private var lowEnergy = false
+    @AppStorage("zoneDwell") private var dwell = 30.0
+    @AppStorage("musicTransition") private var transition = MusicTransition.fade
+    @AppStorage("contextLocked") private var contextLocked = false
+    @State private var lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
     private let graph = AudioGraph.shared
+    private let player = AudioPlayerManager.shared
 
     var body: some View {
         NavigationStack {
             Form {
+                Section {
+                    Picker("Theme", selection: $theme) {
+                        ForEach(AppTheme.selectable, id: \.self) { Text($0.rawValue).tag($0) }
+                    }
+                    .sensoryFeedback(.selection, trigger: theme)
+                    Menu {
+                        ForEach([15, 30, 45, 60, 90], id: \.self) { minutes in
+                            Button("\(minutes) minutes") { player.setSleepTimer(minutes: minutes) }
+                        }
+                        Button("Off") { player.setSleepTimer(minutes: 0) }
+                    } label: {
+                        LabeledContent("Sleep Timer") {
+                            if let end = player.sleepTimerEnd {
+                                Text("Pause at \(end, style: .time)")
+                            } else {
+                                Text("Off")
+                            }
+                        }
+                    }
+                    .sensoryFeedback(.selection, trigger: player.sleepTimerEnd)
+                }
                 Section {
                     ForEach(graph.gains.indices, id: \.self) { band in
                         bandRow(band)
@@ -33,6 +66,17 @@ private struct EqualizerSettingsView: View {
                 } footer: {
                     Text("Applies to everything LittleRoute plays.")
                 }
+                adaptation
+                Section {
+                    Toggle("Low Energy", isOn: $lowEnergy)
+                } footer: {
+                    Text(lowPower ? "Low Power Mode is on, so LittleRoute is already saving energy."
+                         : "Reduce activity to save battery. This also happens automatically in Low Power Mode.")
+                }
+                StorageSection()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange)) { _ in
+                lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
             }
             .navigationTitle("Settings")
             .toolbar {
@@ -41,20 +85,96 @@ private struct EqualizerSettingsView: View {
         }
     }
 
+    private var adaptation: some View {
+        Section {
+            Toggle("Adapt Music to Location", isOn: Binding(get: { adaptationEnabled }, set: { enabled in
+                if enabled { contextLocked = false }
+                else { backgroundAdaptationEnabled = false }
+                adaptationEnabled = enabled
+            }))
+            if adaptationEnabled {
+                Toggle("Lock Current Context", isOn: $contextLocked)
+                Picker("Confirm New Area", selection: $dwell) {
+                    Text("Responsive (15s)").tag(15.0)
+                    Text("Stable (30s)").tag(30.0)
+                    Text("Conservative (60s)").tag(60.0)
+                }
+                Picker("Transition", selection: $transition) {
+                    ForEach(MusicTransition.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }
+                Toggle("Variety", isOn: Binding(get: { contextDetector.varietyEnabled },
+                                               set: contextDetector.setVarietyEnabled))
+                Toggle("Adapt in Background", isOn: $backgroundAdaptationEnabled)
+                    .disabled(locationHandler.authorizationStatus != .authorizedWhenInUse &&
+                              locationHandler.authorizationStatus != .authorizedAlways && !backgroundAdaptationEnabled)
+                if let settings = URL(string: UIApplication.openSettingsURLString),
+                   locationHandler.authorizationStatus == .denied || locationHandler.hasReducedAccuracy ||
+                   (backgroundAdaptationEnabled && locationHandler.authorizationStatus != .authorizedAlways) {
+                    Link("Review Location Access", destination: settings)
+                }
+            }
+        } header: {
+            Text("Automatic Playback")
+        } footer: {
+            if !adaptationEnabled {
+                Text("Choose music manually, or allow LittleRoute to use your location to match music to nearby places.")
+            } else {
+                Text("Lock keeps the current music context as you move. Variety favors contexts you hear less often. Adaptation needs Precise Location. To adapt while music plays in the background, allow Always access.")
+            }
+        }
+    }
+
     private func bandRow(_ band: Int) -> some View {
         let frequency = AudioGraph.bandFrequencies[band]
         let name = frequency >= 1_000 ? "\(Int(frequency / 1_000)) kHz" : "\(Int(frequency)) Hz"
         let gain = Int(graph.gains[band])
-        return HStack {
-            Text(name).frame(width: 64, alignment: .leading)
+        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout()) : AnyLayout(HStackLayout())
+        return layout {
+            Text(name).frame(minWidth: 64, alignment: .leading).accessibilityHidden(true)
             Slider(value: Binding(get: { graph.gains[band] }, set: { graph.setGain($0, band: band) }),
                    in: AudioGraph.gainRange, step: 1)
                 .accessibilityLabel("\(name) gain")
                 .accessibilityValue("\(gain) decibels")
             Text("\(gain > 0 ? "+" : "")\(gain) dB")
                 .font(.callout.monospacedDigit())
-                .frame(width: 60, alignment: .trailing)
+                .frame(minWidth: 60, alignment: .trailing)
                 .accessibilityHidden(true)
+        }
+    }
+}
+
+private struct StorageSection: View {
+    @State private var summary = "Calculating…"
+    @State private var showLibrary = false
+
+    var body: some View {
+        Section("Storage") {
+            LabeledContent("Imported Music", value: summary)
+            Button("Manage Music") { showLibrary = true }
+        }
+        .sheet(isPresented: $showLibrary) { LibraryView() }
+        .task(id: showLibrary || AudioPlayerManager.shared.isImporting) {
+            guard !showLibrary, !AudioPlayerManager.shared.isImporting else { return }
+            let result = await Self.measureImports()
+            if !Task.isCancelled { summary = result }
+        }
+    }
+
+    nonisolated private static func measureImports() async -> String {
+        do {
+            let files = try FileManager.default.contentsOfDirectory(
+                at: AudioPlayerManager.importedMusicDirectory, includingPropertiesForKeys: [.fileSizeKey],
+                options: .skipsHiddenFiles
+            ).filter { $0.pathExtension.lowercased() == "mp3" }
+            guard !files.isEmpty else { return "No imports" }
+            let bytes = try files.reduce(Int64(0)) {
+                $0 + Int64(try $1.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0)
+            }
+            return "\(files.count) • \(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file))"
+        } catch CocoaError.fileReadNoSuchFile {
+            return "No imports"
+        } catch {
+            return "Unavailable"
         }
     }
 }
@@ -64,25 +184,33 @@ private struct CustomPlacesView: View {
     let locationHandler: LocationHandler
     @Environment(\.dismiss) private var dismiss
     @State private var isAdding = false
+    @State private var editing: CustomPlace?
+    @State private var pendingDeletion: CustomPlace?
 
     var body: some View {
         NavigationStack {
             List {
                 ForEach(contextDetector.customPlaces) { place in
                     let context = MusicContext(storageKey: place.contextKey)
-                    Label {
-                        VStack(alignment: .leading) {
-                            Text(place.name)
-                            Text("\(context?.displayName ?? place.contextKey), \(Int(place.radius)) m")
-                                .font(.caption).foregroundStyle(.secondary)
+                    Button {
+                        editing = place
+                    } label: {
+                        Label {
+                            VStack(alignment: .leading) {
+                                Text(place.name)
+                                Text("\(context?.displayName ?? place.contextKey), \(Int(place.radius)) m")
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                        } icon: {
+                            Image(systemName: context?.iconName ?? "mappin")
                         }
-                    } icon: {
-                        Image(systemName: context?.iconName ?? "mappin")
                     }
-                }
-                .onDelete { offsets in
-                    let ids = offsets.map { contextDetector.customPlaces[$0].id }
-                    for id in ids { contextDetector.removeCustomPlace(id: id) }
+                    .accessibilityHint("Edit this place")
+                    .swipeActions(allowsFullSwipe: false) {
+                        Button("Delete", systemImage: "trash", role: .destructive) {
+                            pendingDeletion = place
+                        }
+                    }
                 }
             }
             .overlay {
@@ -100,28 +228,49 @@ private struct CustomPlacesView: View {
                 }
             }
             .sheet(isPresented: $isAdding) {
-                AddPlaceView(currentLocation: locationHandler.currentLocation?.coordinate,
-                             onSave: { contextDetector.addCustomPlace($0) })
+                PlaceEditor(original: nil, locationHandler: locationHandler, onSave: contextDetector.addCustomPlace)
             }
+            .sheet(item: $editing) { place in
+                PlaceEditor(original: place, locationHandler: locationHandler, onSave: contextDetector.updateCustomPlace)
+            }
+            .alert("Delete this place?", isPresented: Binding(
+                get: { pendingDeletion != nil }, set: { if !$0 { pendingDeletion = nil } }
+            ), presenting: pendingDeletion) { place in
+                Button("Delete", role: .destructive) { contextDetector.removeCustomPlace(id: place.id) }
+                Button("Cancel", role: .cancel) {}
+            } message: { place in
+                Text("“\(place.name)” will be removed from My Places. Your music won’t be deleted.")
+            }
+            .sensoryFeedback(.success, trigger: contextDetector.customPlaces)
         }
     }
 }
 
-private struct AddPlaceView: View {
-    let currentLocation: CLLocationCoordinate2D?
+private struct PlaceEditor: View {
+    let original: CustomPlace?
+    let locationHandler: LocationHandler
     let onSave: (CustomPlace) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var name = ""
     @State private var context = MusicContext.home
     @State private var radius = CustomPlace.defaultRadius
     @State private var coordinate: CLLocationCoordinate2D?
-    @State private var position: MapCameraPosition = .userLocation(fallback: .automatic)
+    @State private var position: MapCameraPosition = .automatic
+
+    private var currentLocation: CLLocationCoordinate2D? { locationHandler.currentLocation?.coordinate }
 
     private var place: CustomPlace? {
-        coordinate.flatMap {
-            CustomPlace(name: name, latitude: $0.latitude, longitude: $0.longitude,
-                        contextKey: context.storageKey, radius: radius)
-        }
+        guard let coordinate,
+              var draft = CustomPlace(name: name, latitude: coordinate.latitude, longitude: coordinate.longitude,
+                                      contextKey: context.storageKey, radius: radius) else { return nil }
+        if let original { draft.id = original.id }
+        return draft
+    }
+
+    private func centerPin(at point: CLLocationCoordinate2D) {
+        coordinate = point
+        let span = radius * 4
+        position = .region(MKCoordinateRegion(center: point, latitudinalMeters: span, longitudinalMeters: span))
     }
 
     var body: some View {
@@ -137,7 +286,7 @@ private struct AddPlaceView: View {
                 Section {
                     MapReader { proxy in
                         Map(position: $position) {
-                            UserAnnotation()
+                            if currentLocation != nil { UserAnnotation() }
                             if let coordinate {
                                 Marker(name.isEmpty ? "New place" : name, coordinate: coordinate)
                                 MapCircle(center: coordinate, radius: radius)
@@ -151,13 +300,15 @@ private struct AddPlaceView: View {
                     .frame(height: 260)
                     .listRowInsets(EdgeInsets())
                     .accessibilityLabel("Map. Tap to move the pin.")
-                    Button("Use Current Location") { coordinate = currentLocation }
-                        .disabled(currentLocation == nil)
+                    Button("Use Current Location") {
+                        if let currentLocation { centerPin(at: currentLocation) }
+                    }
+                    .disabled(currentLocation == nil)
                 } footer: {
                     Text("Tap the map to move the pin. Music changes after you have been inside the circle for a little while.")
                 }
             }
-            .navigationTitle("Add Place")
+            .navigationTitle(original == nil ? "Add Place" : "Edit Place")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
@@ -169,7 +320,17 @@ private struct AddPlaceView: View {
                     .disabled(place == nil)
                 }
             }
-            .onAppear { if coordinate == nil { coordinate = currentLocation } }
+            .onAppear {
+                guard coordinate == nil else { return }
+                if let original {
+                    name = original.name
+                    context = MusicContext(storageKey: original.contextKey) ?? .home
+                    radius = original.radius
+                    centerPin(at: CLLocationCoordinate2D(latitude: original.latitude, longitude: original.longitude))
+                } else if let currentLocation {
+                    centerPin(at: currentLocation)
+                }
+            }
         }
     }
 }

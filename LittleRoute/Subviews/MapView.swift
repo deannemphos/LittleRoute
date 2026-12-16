@@ -1,9 +1,57 @@
 import SwiftUI
+import SwiftData
 import MapKit
+
+struct ZonePreview: View {
+    let contextDetector: ContextDetector
+
+    var body: some View {
+        let active = contextDetector.geographicContext
+        let candidate = contextDetector.candidateContext
+        ZStack {
+            Color(.secondarySystemBackground)
+            if let snapshot = contextDetector.snapshot, !snapshot.regions.isEmpty {
+                let geometry = snapshot.geometry
+                let visible = Dictionary(uniqueKeysWithValues: snapshot.regions.map { ($0.id, $0.context) })
+                Canvas { canvas, size in
+                    let bounds = geometry.bounds
+                    let scale = max(size.width / (bounds.maxX - bounds.minX),
+                                    size.height / (bounds.maxY - bounds.minY))
+                    func project(_ point: ContextZoneGeometry.Point) -> CGPoint {
+                        CGPoint(x: size.width / 2 + (point.x - (bounds.minX + bounds.maxX) / 2) * scale,
+                                y: size.height / 2 - (point.y - (bounds.minY + bounds.maxY) / 2) * scale)
+                    }
+                    for region in geometry.regions {
+                        guard let context = visible[region.id] else { continue }
+                        var path = Path()
+                        for ring in [region.outline] + region.holes {
+                            path.addLines(ring.map(project))
+                            path.closeSubpath()
+                        }
+                        let color = context.tintColor
+                        canvas.fill(path, with: .color(color.opacity(context == active ? 0.42 : 0.18)),
+                                    style: FillStyle(eoFill: true))
+                        canvas.stroke(path, with: .color(color),
+                                      style: StrokeStyle(lineWidth: context == active ? 2 : 1,
+                                                         dash: context == candidate ? [5, 3] : []))
+                    }
+                }
+            }
+            Image(systemName: active?.iconName ?? "map")
+                .font(.headline)
+                .foregroundStyle(.primary)
+                .padding(9)
+                .background(.regularMaterial, in: Circle())
+                .shadow(color: .black.opacity(0.16), radius: 3, y: 1)
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
 
 struct MapView: View {
     let contextDetector: ContextDetector
-    var context: MusicContext
+    let annotations: ArraySlice<ContextClassifier.Zone>
     @State private var position: MapCameraPosition = .userLocation(fallback: .automatic)
     @State private var selectedPlace: ContextClassifier.Zone?
 
@@ -21,15 +69,18 @@ struct MapView: View {
                                                    dash: pending ? [6, 4] : []))
                 }
             }
-            ForEach(Array(contextDetector.zones.sorted { $0.score > $1.score }.prefix(8))) { zone in
+            ForEach(annotations) { zone in
                 Annotation(zone.name, coordinate: zone.coordinate) {
                     Button { selectedPlace = zone } label: {
                         Image(systemName: zone.context.iconName)
                             .font(.caption.bold()).padding(6)
-                            .foregroundStyle(.white).background(zone.context.tintColor, in: Circle())
+                            .foregroundStyle(.primary)
+                            .background(.regularMaterial, in: Circle())
+                            .overlay(Circle().strokeBorder(zone.context.tintColor, lineWidth: 2))
                             .frame(minWidth: 44, minHeight: 44)
+                            .contentShape(Rectangle())
                     }
-                    .accessibilityLabel("\(zone.name), \(zone.context.displayName)")
+                    .accessibilityLabel("\(zone.name), \(zone.context.tagName)")
                 }
             }
             UserAnnotation()
@@ -37,18 +88,61 @@ struct MapView: View {
         .mapControls { MapUserLocationButton(); MapCompass(); MapScaleView() }
         .accessibilityLabel("Nearby music zones. Solid outline marks your area; dashed outline marks a candidate.")
         .sheet(item: $selectedPlace) { zone in
-            NavigationStack {
-                VStack(spacing: 16) {
-                    Label(zone.name, systemImage: zone.context.iconName).font(.title2)
-                    Text(zone.context.displayName).font(.headline)
-                    Text("This place contributes to the weighted music zones. The polygons are inferred listening areas, not property boundaries.")
-                    Text(contextDetector.status)
-                }
-                .padding()
-                .toolbar { Button("Done") { selectedPlace = nil } }
-            }
-            .presentationDetents([.medium, .large])
+            ContextSongPreview(context: zone.context, place: zone.name)
         }
+    }
+}
+
+private struct ContextSongPreview: View {
+    @State var context: MusicContext
+    var place: String? = nil
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.modelStoreHealth) private var storeHealth
+    @Query(sort: \Song.title) private var songs: [Song]
+
+    var body: some View {
+        let matches = songs.filter { $0.isTagged(context) }
+        let useFallback = matches.isEmpty && context != .all
+        let preview = useFallback ? songs.filter { $0.isTagged(.all) } : matches
+        NavigationStack {
+            List {
+                Section {
+                    if let place {
+                        Label(place, systemImage: context.iconName)
+                        LabeledContent("Context", value: context.tagName)
+                    } else {
+                        Picker("Context", selection: $context) {
+                            ForEach(MusicContext.allCases, id: \.self) { choice in
+                                Label(choice.tagName, systemImage: choice.iconName).tag(choice)
+                            }
+                        }
+                        .sensoryFeedback(.selection, trigger: context)
+                    }
+                } footer: {
+                    if place != nil {
+                        Text("Outlines show listening areas, not property boundaries.")
+                    }
+                    Text("Previewing songs won’t change playback.")
+                }
+                if storeHealth.isDegraded {
+                    Text("Your music library is unavailable.")
+                } else if preview.isEmpty {
+                    Text(useFallback ? "No songs tagged \(context.displayName) or Fallback." : "No songs tagged Fallback.")
+                } else {
+                    Section(useFallback ? "Fallback · No songs tagged \(context.displayName)" : "Matching songs") {
+                        ForEach(preview) { song in
+                            VStack(alignment: .leading) {
+                                Text(song.title)
+                                if let artist = song.artist { Text(artist).font(.subheadline).foregroundStyle(.secondary) }
+                            }
+                        }
+                    }
+                }
+            }
+            .navigationTitle("Song Preview").navigationBarTitleDisplayMode(.inline)
+            .toolbar { Button("Done") { dismiss() } }
+        }
+        .presentationDetents([.medium, .large])
     }
 }
 
@@ -57,37 +151,48 @@ struct ContextStatusView: View {
     let audioManager: AudioPlayerManager
 
     var body: some View {
-        VStack(spacing: 6) {
-            Text(contextDetector.status).font(.callout.weight(.semibold))
+        let music = audioManager.currentContext
+        VStack(alignment: .leading, spacing: 12) {
+            Label(audioManager.isLibraryQueue ? "Music: Library" : "Music: \(music.tagName)",
+                  systemImage: audioManager.isLibraryQueue ? "music.note.list" : music.iconName)
+                .font(.headline)
+            Text(contextDetector.status)
                 .accessibilityIdentifier("contextStatus")
-            if let geographic = contextDetector.geographicContext {
-                Text("Area: \(geographic.displayName) / Music: \(audioManager.currentContext.displayName)")
-                    .font(.caption)
-            }
-            if contextDetector.musicReason != "Location" {
-                Text("Music reason: \(contextDetector.musicReason)").font(.caption)
-            }
-            if audioManager.queueSource != audioManager.currentContext, !audioManager.songQueue.isEmpty {
-                Text("Playing All songs: no songs tagged \(audioManager.currentContext.displayName).").font(.caption)
-            }
-            if audioManager.songQueue.isEmpty {
-                Text(audioManager.currentContext == .all
+            if audioManager.isKeepingPreviousQueue {
+                Text("No songs match \(music.tagName), so we kept your previous queue.")
+            } else if audioManager.songQueue.isEmpty {
+                Text(music == .all
                      ? "Import songs to start listening."
-                     : "No songs tagged \(audioManager.currentContext.displayName) or All. Import music or edit tags in your library.")
-                    .font(.caption)
+                     : "No songs tagged \(music.displayName) or Fallback. Import music or edit tags in your library.")
+            } else if !audioManager.isLibraryQueue && audioManager.queueSource != music {
+                Text("Using songs tagged Fallback because none are tagged \(music.displayName).")
             }
-            if let distance = contextDetector.boundaryDistance {
-                Text("Nearest boundary: about \(distance, format: .number.precision(.fractionLength(0))) m").font(.caption)
+            VStack(alignment: .leading, spacing: 6) {
+                if let area = contextDetector.geographicContext {
+                    LabeledContent("Area", value: area.displayName)
+                }
+                if contextDetector.musicReason != "Location" {
+                    LabeledContent("Influence", value: contextDetector.musicReason)
+                }
+                if let distance = contextDetector.boundaryDistance {
+                    LabeledContent("Nearest boundary") {
+                        Text("About \(distance, format: .number.precision(.fractionLength(0))) m")
+                    }
+                }
+                if let weather = contextDetector.weatherStatus { Text(weather) }
             }
-            if let error = contextDetector.searchError { Text(error).font(.callout) }
-            if let weather = contextDetector.weatherStatus { Text(weather).font(.caption) }
+            .font(.subheadline)
+            if let error = contextDetector.searchError { Label(error, systemImage: "exclamationmark.triangle") }
             if let candidate = contextDetector.candidateContext {
-                Button("Switch Now to \(candidate.displayName)") { contextDetector.switchNow() }
-                    .buttonStyle(.bordered).frame(minHeight: 44)
-                    .disabled(!contextDetector.canSwitchNow)
+                Button { contextDetector.switchNow() } label: {
+                    Text("Switch Now to \(candidate.displayName)").frame(maxWidth: .infinity, minHeight: 44)
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(!contextDetector.canSwitchNow)
             }
         }
-        .multilineTextAlignment(.center)
+        .font(.callout)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -95,21 +200,56 @@ struct ExpandedContextMap: View {
     let contextDetector: ContextDetector
     let audioManager: AudioPlayerManager
     @Environment(\.dismiss) private var dismiss
+    @Environment(LocationHandler.self) private var location
+    @Environment(\.modelStoreHealth) private var storeHealth
+    @AppStorage("adaptationEnabled") private var adaptationEnabled = false
+    @AppStorage("contextLocked") private var contextLocked = false
     @State private var showNearby = false
+    @State private var showPreview = false
+    @State private var selectedPlace: ContextClassifier.Zone?
+
+    private var detecting: Bool {
+        PlaybackCoordinator.isTesting || (audioManager.hasLibrarySongs && !storeHealth.isDegraded &&
+            AdaptationPolicy(enabled: adaptationEnabled, locked: contextLocked,
+                             authorization: location.authorizationStatus,
+                             precise: !location.hasReducedAccuracy).mode(playing: false) != .off)
+    }
 
     var body: some View {
+        let ranked = contextDetector.zones.sorted { $0.score > $1.score }
         NavigationStack {
             VStack(spacing: 0) {
-                MapView(contextDetector: contextDetector, context: audioManager.currentContext)
-                    .accessibilityIdentifier("expandedContextMap")
+                if detecting {
+                    MapView(contextDetector: contextDetector, annotations: ranked.prefix(8))
+                        .accessibilityIdentifier("expandedContextMap")
+                } else {
+                    ContentUnavailableView("Live zones paused", systemImage: "map",
+                        description: Text("Preview music for any context without sharing your location."))
+                }
+                Button { showPreview = true } label: {
+                    Label("Preview Songs", systemImage: "music.note.list")
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                }
+                .buttonStyle(.bordered)
+                .padding(.horizontal)
+                .sheet(isPresented: $showPreview) {
+                    ContextSongPreview(context: audioManager.currentContext)
+                }
                 ScrollView {
-                    ContextStatusView(contextDetector: contextDetector, audioManager: audioManager)
-                    Text("Solid: your area. Dashed: entering. Crossing starts confirmation, not an immediate switch. Unshaded ground outside loaded zones is unknown.")
-                        .font(.caption).padding(.vertical, 8)
-                    DisclosureGroup("Nearby places", isExpanded: $showNearby) {
-                        ForEach(contextDetector.zones) { zone in
-                            Label("\(zone.name) - \(zone.context.displayName)", systemImage: zone.context.iconName)
-                                .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 4)
+                    if detecting {
+                        ContextStatusView(contextDetector: contextDetector, audioManager: audioManager)
+                        Text("Solid: your area. Dashed: entering. Crossing starts confirmation, not an immediate switch. Unshaded ground outside loaded zones is unknown.")
+                            .font(.caption).padding(.vertical, 8)
+                        DisclosureGroup("Nearby places", isExpanded: $showNearby) {
+                            ForEach(ranked) { zone in
+                                Button { selectedPlace = zone } label: {
+                                    Label("\(zone.name) - \(zone.context.tagName)", systemImage: zone.context.iconName)
+                                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                                }
+                            }
+                        }
+                        .sheet(item: $selectedPlace) { zone in
+                            ContextSongPreview(context: zone.context, place: zone.name)
                         }
                     }
                     HStack {
@@ -120,6 +260,7 @@ struct ExpandedContextMap: View {
                                 .frame(minWidth: 44, minHeight: 44)
                         }
                         .accessibilityLabel(audioManager.isPaused ? "Play" : "Pause")
+                        .disabled(audioManager.songQueue.isEmpty)
                     }
                 }
                 .padding().frame(maxHeight: 240)
@@ -127,8 +268,10 @@ struct ExpandedContextMap: View {
             .navigationTitle("Music Zones").navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) { Button("Done") { dismiss() } }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Refresh") { contextDetector.refreshNow() }.disabled(contextDetector.isSearching)
+                if detecting {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button("Refresh") { contextDetector.refreshNow() }.disabled(contextDetector.isSearching)
+                    }
                 }
             }
         }

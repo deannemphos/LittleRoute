@@ -16,11 +16,23 @@ final class DetectorFlowTests {
         }
     }
 
+    private final class Weather: WeatherProviding {
+        var requests: [(ContextClassifier.Factors.Condition?) -> Void] = []
+        func currentCondition(at location: CLLocation,
+                              completion: @escaping (ContextClassifier.Factors.Condition?) -> Void) {
+            requests.append(completion)
+        }
+    }
+
     private final class Store: KeyValueStoring {
         var values: [String: Any] = [:]
+        var writes = 0
         func data(forKey key: String) -> Data? { values[key] as? Data }
         func double(forKey key: String) -> Double { values[key] as? Double ?? 0 }
-        func set(_ value: Any?, forKey key: String) { values[key] = value }
+        func set(_ value: Any?, forKey key: String) {
+            writes += 1
+            values[key] = value
+        }
         func removeObject(forKey key: String) { values.removeValue(forKey: key) }
     }
 
@@ -34,9 +46,10 @@ final class DetectorFlowTests {
         return detector
     }
 
-    private func deliver(_ seconds: Double, accuracy: Double = 10, age: Double = 0, speed: Double = 0) {
+    private func deliver(_ seconds: Double, accuracy: Double = 10, age: Double = 0, speed: Double = 0,
+                         metersEast: Double = 0) {
         clock = Date(timeIntervalSince1970: 1_000 + seconds)
-        let location = CLLocation(coordinate: .init(latitude: 0, longitude: 0), altitude: 0,
+        let location = CLLocation(coordinate: .init(latitude: 0, longitude: metersEast / 111_195), altitude: 0,
                                   horizontalAccuracy: accuracy, verticalAccuracy: 10,
                                   course: 0, speed: speed, timestamp: clock.addingTimeInterval(-age))
         provider.currentLocation = location
@@ -56,6 +69,88 @@ final class DetectorFlowTests {
         #expect(provider.requests.count == 1)
         #expect(detector.debts.isEmpty)
         #expect(!detector.varietyEnabled)
+        deliver(35)
+        #expect(store.writes == 1)
+        detector.stop()
+    }
+
+    @Test func varietyOutlivesExpiredContextAndDebtWritesAreBatched() {
+        let detector = detector()
+        detector.setVarietyEnabled(true)
+        let writes = store.writes
+        detector.tickDebt(isMoving: true)
+        for _ in 1...20 {
+            clock.addTimeInterval(1)
+            detector.tickDebt(isMoving: true)
+        }
+        #expect(store.writes == writes)
+        detector.stop()
+        #expect(store.writes == writes + 1)
+        clock.addTimeInterval(ContextDetector.defaultMaximumRestoreAge + 1)
+        let restored = self.detector()
+        restored.start()
+        #expect(restored.varietyEnabled)
+        #expect(restored.debts.isEmpty)
+        restored.stop()
+    }
+
+    @Test func weatherIsSingleFlightAndExpiresBeforeReuse() {
+        let weather = Weather()
+        let detector = ContextDetector(poiProvider: provider, store: store, weatherProvider: weather)
+        detector.now = { self.clock }
+        deliver(0)
+        detector.start()
+        deliver(5)
+        #expect(weather.requests.count == 1)
+        weather.requests[0](.rainy)
+        deliver(10)
+        #expect(detector.latestWeather == .rainy)
+        deliver(600)
+        #expect(detector.latestWeather == nil)
+        deliver(601, metersEast: 2_500)
+        weather.requests[1](.snowy)
+        #expect(detector.latestWeather == nil)
+        detector.stop()
+        detector.start()
+        weather.requests[2](.rainy)
+        #expect(detector.latestWeather == nil)
+        weather.requests[3](.clear)
+        #expect(detector.latestWeather == .clear)
+        detector.stop()
+    }
+
+    @Test func searchesNearCoverageEdgeRatherThanEveryBlock() async {
+        let detector = detector()
+        deliver(0)
+        detector.start()
+        provider.requests[0](.success([]))
+        await detector.waitForPendingGeometry()
+        deliver(15, metersEast: 150)
+        #expect(provider.requests.count == 1)
+        deliver(30, metersEast: 260)
+        #expect(provider.requests.count == 2)
+        detector.stop()
+    }
+
+    @Test func renamingPlaceReusesPolygonsAndPreservesEvidence() async throws {
+        let detector = detector()
+        let home = try #require(CustomPlace(name: "Home", latitude: 0, longitude: 0, contextKey: "home"))
+        detector.addCustomPlace(home)
+        deliver(0)
+        detector.start()
+        provider.requests[0](.success([]))
+        await detector.waitForPendingGeometry()
+        let polygon = try #require(detector.snapshot?.regions.first?.polygon)
+        let since = detector.candidateSince
+        deliver(10)
+        var renamed = try #require(CustomPlace(name: "House", latitude: 0, longitude: 0, contextKey: "home"))
+        renamed.id = home.id
+        detector.updateCustomPlace(renamed)
+        await detector.waitForPendingGeometry()
+        #expect(detector.snapshot?.regions.first?.polygon === polygon)
+        #expect(detector.zones.map(\.name) == ["House"])
+        #expect(detector.candidateSince == since)
+        #expect(self.detector().customPlaces == [renamed])
         detector.stop()
     }
 

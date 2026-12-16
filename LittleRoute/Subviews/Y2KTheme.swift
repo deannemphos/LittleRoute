@@ -84,8 +84,7 @@ struct Y2KGlossyButtonStyle: ButtonStyle {
                 )
             )
             .shadow(color: tint.opacity(0.6), radius: 6, y: 3)
-            .scaleEffect(configuration.isPressed ? 0.90 : 1.0)
-            .animation(.spring(response: 0.25, dampingFraction: 0.6), value: configuration.isPressed)
+            .modifier(PressFeedback(pressed: configuration.isPressed))
     }
 }
 
@@ -125,7 +124,6 @@ struct Y2KPillButtonStyle: ButtonStyle {
             )
             .overlay(Capsule().strokeBorder(.white.opacity(0.8), lineWidth: 1.5))
             .shadow(color: .black.opacity(0.2), radius: 4, y: 2)
-            .scaleEffect(configuration.isPressed ? 0.93 : 1.0)
-            .animation(.spring(response: 0.25, dampingFraction: 0.6), value: configuration.isPressed)
+            .modifier(PressFeedback(pressed: configuration.isPressed))
     }
 }

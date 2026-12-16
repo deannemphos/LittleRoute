@@ -15,19 +15,14 @@ import UIKit
 import os
 
 struct SpinningAlbumView: View {
-    // Plain reference, no wrapper: this view reads isPaused and currentSong, and
-    // with @Observable those two reads are the whole of its dependency on the
-    // manager. That matters more here than anywhere else -- the disc is the view
-    // the progress timer used to invalidate twice a second for nothing, which is
-    // the same invalidation the spin animation below was written to avoid.
     let audioManager: AudioPlayerManager
-
     let diameter: CGFloat
 
     @AppStorage(AppTheme.storageKey) private var themeRaw = AppTheme.y2k.rawValue
     private var theme: AppTheme { AppTheme.current(from: themeRaw) }
 
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.effectsEnabled) private var effectsEnabled
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.displayScale) private var displayScale
 
@@ -58,22 +53,14 @@ struct SpinningAlbumView: View {
         )
     }
 
-    // where the disc sits while parked, and the base angle the current run spins up from
     @State private var restAngle: Double = 0.0
-    // flipping this inside a repeating animation is the whole spin — the render server
-    // interpolates it, so nothing here re-evaluates per frame
     @State private var isSpinning = false
-    // wall clock the current run started, so a pause can work out how far it actually got
     @State private var runStartedAt: Date?
 
-    // one turn every 20 seconds. the old timer nudged 0.6° thirty times a second,
-    // which is 18°/sec — same speed, one animation instead of 30 invalidations a second
     private let secondsPerRevolution = 20.0
 
-    // only turn when there's actually something playing. reduce-motion folds in here too,
-    // so those users just get a still disc and the pause bookkeeping below never runs
     private var shouldSpin: Bool {
-        isVisible && scenePhase == .active && !reduceMotion
+        effectsEnabled && isVisible && scenePhase == .active && !reduceMotion
             && !audioManager.isPaused && audioManager.currentSong != nil
     }
 
@@ -87,10 +74,6 @@ struct SpinningAlbumView: View {
                         .resizable()
                         .scaledToFill()
                 } else if theme == .y2k {
-                    // Iridescent CD look. The placeholder note is sized off the disc
-                    // rather than off Dynamic Type on purpose: it's a stand-in for
-                    // missing album art, not text, and the disc is already responsive
-                    // to the container — so it grows with the artwork it replaces.
                     AngularGradient(
                         colors: [Y2K.cyan, Y2K.pink, Y2K.lime, Y2K.purple, Y2K.cyan],
                         center: .center
@@ -128,19 +111,12 @@ struct SpinningAlbumView: View {
             Circle().strokeBorder(theme.rim, lineWidth: theme == .y2k ? 5 : 1)
         )
         .shadow(color: theme == .y2k ? Y2K.purple.opacity(0.5) : .clear, radius: 14)
-        // The whole disc is ornament — groove rings, centre hole, rim, and the
-        // music.note placeholder all read as raw symbol names, and the artwork
-        // carries no information the curved title and artist above it don't
-        // already speak. Take the lot out of the tree rather than labelling
-        // scenery a VoiceOver user would have to swipe past every time.
         .accessibilityHidden(true)
         .onAppear { isVisible = true }
         .onScrollVisibilityChange(threshold: 0.1) { isVisible = $0 }
         .onChange(of: shouldSpin) { _, spin in
             if spin { startSpin() } else { stopSpin() }
         }
-        // keeps "runStartedAt != nil means an animation is live" true if the view is ever
-        // torn down and rebuilt, which would otherwise leave the disc frozen
         .onDisappear {
             isVisible = false
             stopSpin()
@@ -160,8 +136,7 @@ struct SpinningAlbumView: View {
         guard let startedAt = runStartedAt else { return } // already parked
         runStartedAt = nil
 
-        // a record should pick up where it left off, so bank how far this run actually got
-        // and land the disc there. without this the next run would snap back to zero
+        // Preserve the angle across pauses without a per-frame timer.
         let spun = Date.now.timeIntervalSince(startedAt) * (360.0 / secondsPerRevolution)
         withAnimation(nil) {
             restAngle = (restAngle + spun).truncatingRemainder(dividingBy: 360.0)

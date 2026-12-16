@@ -10,28 +10,20 @@ final class LocationHandler: NSObject, @preconcurrency CLLocationManagerDelegate
     @ObservationIgnored private let manager = CLLocationManager()
     @ObservationIgnored private var search: MKLocalSearch?
     @ObservationIgnored private var searchGeneration = 0
-    @ObservationIgnored private var lastAccepted: Date?
-    @ObservationIgnored private let automaticallyStarts: Bool
-    var authorizationStatus: CLAuthorizationStatus?
-    var currentLocation: CLLocation?
-    var locationMessage: String?
-    var hasReducedAccuracy = false
+    @ObservationIgnored private var updating = false
+    @ObservationIgnored private var sampleInterval: TimeInterval = 5
+    private(set) var authorizationStatus: CLAuthorizationStatus?
+    private(set) var currentLocation: CLLocation?
+    private(set) var locationMessage: String?
+    private(set) var hasReducedAccuracy = false
     @ObservationIgnored var onLocationUpdate: ((CLLocation) -> Void)?
 
-    override convenience init() {
-        self.init(automaticallyStarts: true)
-    }
-
-    init(automaticallyStarts: Bool) {
-        self.automaticallyStarts = automaticallyStarts
+    override init() {
         super.init()
         manager.delegate = self
         manager.desiredAccuracy = kCLLocationAccuracyNearestTenMeters
-        // A distance-only filter would starve dwell after the listener sits down.
-        manager.distanceFilter = kCLDistanceFilterNone
-        manager.pausesLocationUpdatesAutomatically = false
-        manager.allowsBackgroundLocationUpdates = true
         manager.showsBackgroundLocationIndicator = true
+        locationManagerDidChangeAuthorization(manager)
     }
 
     func requestLocationAuthorization() {
@@ -43,19 +35,27 @@ final class LocationHandler: NSObject, @preconcurrency CLLocationManagerDelegate
         manager.requestAlwaysAuthorization()
     }
 
-    func startLocationUpdates() {
-        guard automaticallyStarts else { return }
-        guard manager.authorizationStatus == .authorizedAlways ||
-                manager.authorizationStatus == .authorizedWhenInUse else { return }
+    func configure(_ mode: AdaptationPolicy.Mode, settled: Bool, lowEnergy: Bool) {
+        if mode == .off {
+            guard updating else { return }
+            updating = false
+            manager.stopUpdatingLocation()
+            manager.allowsBackgroundLocationUpdates = false
+            currentLocation = nil
+            return
+        }
+        // Dwell requires fresh samples even when the listener sits down.
+        sampleInterval = lowEnergy ? 8 : 5
+        let filter: CLLocationDistance = settled ? (lowEnergy ? 25 : 15) : kCLDistanceFilterNone
+        if manager.distanceFilter != filter { manager.distanceFilter = filter }
+        let background = mode == .backgroundCapable
+        if manager.allowsBackgroundLocationUpdates != background {
+            manager.allowsBackgroundLocationUpdates = background
+        }
+        guard !updating else { return }
+        updating = true
         manager.startUpdatingLocation()
     }
-
-    func stopLocationUpdates() {
-        manager.stopUpdatingLocation()
-        cancelSearch()
-    }
-
-    func getCurrentLocation() -> CLLocation? { currentLocation }
 
     func cancelSearch() {
         searchGeneration += 1
@@ -65,7 +65,7 @@ final class LocationHandler: NSObject, @preconcurrency CLLocationManagerDelegate
 
     func getPointsOfInterest(radius: CLLocationDistance, filter: [MKPointOfInterestCategory]? = nil,
                              completion: @escaping @MainActor (Result<[MKMapItem], Error>) -> Void) {
-        guard let location = currentLocation else {
+        guard updating, let location = currentLocation else {
             completion(.failure(CLError(.locationUnknown)))
             return
         }
@@ -96,11 +96,9 @@ final class LocationHandler: NSObject, @preconcurrency CLLocationManagerDelegate
         switch manager.authorizationStatus {
         case .authorizedAlways, .authorizedWhenInUse:
             locationMessage = hasReducedAccuracy ? "Precise location is off. Automatic changes may be unavailable." : nil
-            startLocationUpdates()
         case .denied, .restricted:
             currentLocation = nil
             locationMessage = "Location is unavailable. You can still play your music manually."
-            stopLocationUpdates()
         case .notDetermined:
             locationMessage = "Enable location to adapt music to your surroundings."
         @unknown default:
@@ -109,13 +107,16 @@ final class LocationHandler: NSObject, @preconcurrency CLLocationManagerDelegate
     }
 
     func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
-        guard let location = locations.last, CLLocationCoordinate2DIsValid(location.coordinate),
+        guard updating, let location = locations.last, CLLocationCoordinate2DIsValid(location.coordinate),
               location.horizontalAccuracy >= 0, location.horizontalAccuracy.isFinite else { return }
         let age = Date().timeIntervalSince(location.timestamp)
         guard age >= -1, age <= 15 else { return }
-        if let previous = currentLocation, location.timestamp <= previous.timestamp { return }
-        if let lastAccepted, location.timestamp.timeIntervalSince(lastAccepted) < 5 { return }
-        lastAccepted = location.timestamp
+        if let previous = currentLocation {
+            guard location.timestamp > previous.timestamp else { return }
+            if location.timestamp.timeIntervalSince(previous.timestamp) < sampleInterval,
+               previous.horizontalAccuracy <= 50 || location.horizontalAccuracy > 50,
+               manager.distanceFilter == kCLDistanceFilterNone { return }
+        }
         currentLocation = location
         locationMessage = location.horizontalAccuracy > 50
             ? "Location is uncertain. Keeping the current music." : nil
@@ -123,6 +124,7 @@ final class LocationHandler: NSObject, @preconcurrency CLLocationManagerDelegate
     }
 
     func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
+        guard updating else { return }
         if let failure = error as? CLError, failure.code == .locationUnknown {
             locationMessage = "Waiting for a reliable location."
             Log.location.debug("Waiting for a location fix")

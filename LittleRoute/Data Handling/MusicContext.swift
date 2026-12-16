@@ -28,6 +28,8 @@ import SwiftUI
 // would silently move the key too, which is the one edit this whole
 // arrangement exists to make impossible to do by accident.
 enum MusicContext: String, CaseIterable, Sendable {
+    var tagName: String { self == .all ? "Fallback" : displayName }
+
     case all = "all"
     case gym = "gym"
     case restaurant = "restaurant"

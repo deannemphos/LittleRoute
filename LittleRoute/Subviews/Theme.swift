@@ -8,6 +8,31 @@
 
 import SwiftUI
 
+extension EnvironmentValues {
+    @Entry var effectsEnabled = true
+}
+
+struct PressFeedback: ViewModifier {
+    let pressed: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(pressed ? 0.75 : 1)
+            .scaleEffect(pressed && !reduceMotion ? 0.95 : 1)
+            .animation(reduceMotion ? nil : .snappy(duration: 0.16), value: pressed)
+    }
+}
+
+struct PlayerButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .frame(minWidth: 44, minHeight: 44)
+            .contentShape(Rectangle())
+            .modifier(PressFeedback(pressed: configuration.isPressed))
+    }
+}
+
 enum AppTheme: String, CaseIterable {
     case y2k = "Y2K"
     case minimal = "Minimal"
@@ -17,19 +42,12 @@ enum AppTheme: String, CaseIterable {
 
     static let storageKey = "appTheme"
 
-    // The themes the top-bar toggle cycles through. Add .sapphire once it's wired in.
     static let selectable: [AppTheme] = [.y2k, .minimal]
-
-    var next: AppTheme {
-        let all = AppTheme.selectable
-        return all[((all.firstIndex(of: self) ?? -1) + 1) % all.count]
-    }
 
     // MARK: - Tokens
     var background: AnyShapeStyle {
         self == .y2k ? AnyShapeStyle(Y2K.backgroundGradient) : AnyShapeStyle(Color(.systemBackground))
     }
-    var grainIntensity: Double { self == .y2k ? 0.08 : 0.0 }
 
     var titleStyle: AnyShapeStyle {
         self == .y2k ? AnyShapeStyle(Y2K.chromeGradient) : AnyShapeStyle(Color.primary)
@@ -208,7 +226,7 @@ struct ThemedRoundButtonStyle: ButtonStyle {
                 .foregroundStyle(.primary)
                 .frame(width: size, height: size)
                 .background(Circle().fill(Color(.secondarySystemBackground)))
-                .opacity(configuration.isPressed ? 0.5 : 1.0)
+                .modifier(PressFeedback(pressed: configuration.isPressed))
         }
     }
 }
@@ -232,7 +250,7 @@ struct ThemedPillButtonStyle: ButtonStyle {
                     Capsule().fill(isActive ? AnyShapeStyle(Color.primary) : AnyShapeStyle(.clear))
                 )
                 .overlay(Capsule().strokeBorder(Color(.separator), lineWidth: 1))
-                .opacity(configuration.isPressed ? 0.5 : 1.0)
+                .modifier(PressFeedback(pressed: configuration.isPressed))
         }
     }
 }

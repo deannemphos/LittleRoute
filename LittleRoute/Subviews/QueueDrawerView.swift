@@ -110,6 +110,7 @@ struct QueueDrawerView: View {
             .frame(width: proxy.size.width, alignment: .leading)
         }
         .animation(drawerAnimation, value: isOpen)
+        .sensoryFeedback(.selection, trigger: isOpen)
         .zIndex(isOpen ? 1 : 0)
         .accessibilityAction(.escape) { setDrawerOpen(false) }
         .onChange(of: isOpen) { _, open in

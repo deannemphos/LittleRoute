@@ -147,6 +147,126 @@ struct PlaybackTests {
         #expect(manager.currentSong?.songName == "all-a")
     }
 
+    @Test func finishCurrentReplacesUpcomingSongsWithoutCuttingOffPlayback() {
+        let library = [song("beach", contexts: [.beach]), song("gym", contexts: [.gym])]
+        let manager = manager(loading: library, context: .beach)
+        defer { stop(manager) }
+        manager.musicPlayPause()
+        manager.switchContext(to: .gym, songs: library, finishCurrent: true)
+        #expect(manager.currentSong?.songName == "beach")
+        #expect(manager.songQueue.map(\.songName) == ["gym"])
+        manager.skip()
+        #expect(manager.currentSong?.songName == "gym")
+        #expect(!manager.isPaused)
+    }
+
+    @Test func automaticEmptyContextKeepsOnlySurvivingTracksUntilMatchesReturn() {
+        let original = songs("a", "b", contexts: [.beach])
+        let manager = manager(loading: original, context: .beach)
+        defer { stop(manager) }
+        manager.seek(to: 3)
+        let refreshed = song("a", contexts: [.beach])
+        manager.switchContext(to: .gym, songs: [refreshed])
+        #expect(manager.currentContext == .gym)
+        #expect(manager.queueSource == .beach)
+        #expect(manager.isKeepingPreviousQueue)
+        #expect(manager.currentSong === refreshed)
+        #expect(manager.currentTime == 3)
+        #expect(manager.isPaused)
+        #expect(manager.songQueue.count == 1)
+        let fallback = song("fallback")
+        manager.reloadQueue(newContext: .gym, shuffle: false, songs: [refreshed, fallback])
+        #expect(!manager.isKeepingPreviousQueue)
+        #expect(manager.queueSource == .all)
+        #expect(manager.currentSong === fallback)
+        manager.switchContext(to: .park, songs: [])
+        #expect(!manager.hasLibrarySongs)
+        #expect(manager.currentSong == nil)
+    }
+
+    @Test func persistedEditsPreserveShuffleAndRestoreDeterministicTitleOrder() throws {
+        let container = try ModelContainer(for: Song.self,
+                                          configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let library = songs("d", "a", "c", "b")
+        for song in library { container.mainContext.insert(song) }
+        try container.mainContext.save()
+        let manager = manager(loading: library, shuffle: true)
+        defer { stop(manager) }
+        let before = manager.songQueue.map(\.songName)
+        let added = song("e")
+        container.mainContext.insert(added)
+        try container.mainContext.save()
+        try withFetchedSongs(in: container) { fresh, _ in
+            manager.reloadQueue(newContext: .all, shuffle: true, songs: fresh.filter { $0.songName != "b" })
+        }
+        #expect(manager.songQueue.map(\.songName) == before.filter { $0 != "b" } + ["e"])
+        manager.toggleShuffle()
+        #expect(manager.songQueue.map(\.songName) == ["a", "c", "d", "e"])
+    }
+
+    @Test func librarySelectionAndPlayNextMoveRatherThanDuplicate() {
+        let library = songs("a", "b", "c") + [song("outside", contexts: [.gym])]
+        let manager = manager(loading: library)
+        defer { stop(manager) }
+        manager.playFromLibrary(library[3], songs: library)
+        #expect(manager.currentSong === library[3])
+        #expect(!manager.isPaused)
+        manager.playNext(library[1])
+        manager.playNext(library[1])
+        manager.playNext(library[3])
+        #expect(manager.songQueue.map(\.songName) == ["a", "c", "outside", "b"])
+        manager.skip()
+        #expect(manager.currentSong === library[1])
+    }
+
+    @Test func missingSongsAreSkippedWithoutRetryingAnEntireBrokenQueue() {
+        let audio = PlaybackAudioFixture.wav()
+        var attempts: [String] = []
+        let manager = AudioPlayerManager(playerFactory: { song in
+            attempts.append(song.songName)
+            guard song.songName == "good" else { throw CocoaError(.fileReadNoSuchFile) }
+            return try AVAudioPlayer(data: audio)
+        }, managesSystemAudio: false)
+        defer { stop(manager) }
+        manager.reloadQueue(newContext: .all, shuffle: false, songs: songs("missing", "good", "later"))
+        #expect(manager.currentSong?.songName == "good")
+        #expect(manager.isPaused)
+        attempts = []
+        manager.reloadQueue(newContext: .all, shuffle: false, songs: songs("missing", "later"))
+        #expect(attempts == ["missing", "later"])
+        #expect(manager.currentSong == nil)
+        #expect(manager.hasLibrarySongs)
+        #expect(manager.playbackError != nil)
+    }
+
+    @Test func savedPositionRestoresOnlyMatchingSourceAndNeverAutoplays() throws {
+        let suite = UUID().uuidString
+        let store = try #require(UserDefaults(suiteName: suite))
+        defer { store.removePersistentDomain(forName: suite) }
+        let data = PlaybackAudioFixture.wav()
+        func restoredManager(_ library: [Song]) -> AudioPlayerManager {
+            let manager = AudioPlayerManager(playerFactory: { _ in try AVAudioPlayer(data: data) },
+                                             managesSystemAudio: false, positionStore: store)
+            manager.reloadQueue(newContext: .all, shuffle: false, songs: library)
+            return manager
+        }
+        let first = restoredManager(songs("b"))
+        first.seek(to: 3)
+        stop(first)
+        let restored = restoredManager(songs("a", "b"))
+        restored.startPlaybackIfNothingElseIsPlaying()
+        #expect(restored.isPaused)
+        #expect(restored.currentSong?.songName == "b")
+        #expect(restored.currentTime == 3)
+        stop(restored)
+        let replacement = song("b")
+        replacement.isImported = true
+        let changed = restoredManager([song("a"), replacement])
+        #expect(changed.currentSong?.songName == "a")
+        #expect(changed.currentTime == 0)
+        stop(changed)
+    }
+
     @Test func loadingPreparesARealPlayerWithoutAutoplay() {
         let manager = manager(loading: songs("d", "a", "c", "b"))
         defer { stop(manager) }
@@ -213,6 +333,35 @@ struct PlaybackTests {
         manager.reloadQueue(newContext: .beach, shuffle: false, songs: library, keepCurrentSong: false)
         #expect(manager.currentSong?.songName == "a")
         #expect(manager.currentTime == 0)
+    }
+
+    @Test func shuffleDefersRecentPlaysWithoutCountingPreparationOrResume() {
+        let library = songs("a", "b", "c")
+        let manager = manager(loading: library)
+        defer { stop(manager) }
+        #expect(manager.history.plays.isEmpty)
+        manager.musicPlayPause()
+        manager.musicPlayPause()
+        manager.musicPlayPause()
+        manager.skip()
+        #expect(manager.history.plays == [library[1].listeningID, library[0].listeningID])
+        manager.toggleShuffle()
+        #expect(manager.songQueue.map(\.songName) == ["b", "c", "a"])
+    }
+
+    @Test func boundedHistoryAndFavoritesPersistIndependently() throws {
+        let suite = UUID().uuidString
+        let store = try #require(UserDefaults(suiteName: suite))
+        defer { store.removePersistentDomain(forName: suite) }
+        var history = ListeningHistory(store: store)
+        history.toggleFavorite("a")
+        for i in 0...ListeningHistory.limit { history.record(String(i)) }
+        var restored = ListeningHistory(store: store)
+        #expect(restored.plays.count == ListeningHistory.limit)
+        #expect(restored.plays.last == "1")
+        restored.clearPlays()
+        #expect(ListeningHistory(store: store).plays.isEmpty)
+        #expect(ListeningHistory(store: store).favorites == ["a"])
     }
 
     @Test func shuffleRoundTripsAndActuallyReorders() {
@@ -631,6 +780,50 @@ struct PlaybackTests {
         #expect(manager.currentSong?.songName == "b")
         #expect(manager.isPaused)
         #expect(manager.playbackError != nil)
+    }
+
+    @Test func repeatOneReplaysButOffStopsAtQueueEnd() async throws {
+        let data = PlaybackAudioFixture.wav()
+        var loaded: AVAudioPlayer?
+        let manager = AudioPlayerManager(playerFactory: { _ in
+            let player = try AVAudioPlayer(data: data)
+            loaded = player
+            return player
+        }, managesSystemAudio: false)
+        defer { stop(manager) }
+        manager.reloadQueue(newContext: .all, shuffle: false, songs: songs("a", "b"))
+        manager.musicPlayPause()
+        manager.cycleRepeatMode()
+        let first = try #require(loaded)
+        first.stop()
+        manager.audioPlayerDidFinishPlaying(first, successfully: true)
+        try await Task.sleep(for: .milliseconds(30))
+        #expect(manager.currentSong?.songName == "a")
+        #expect(first.isPlaying)
+        manager.skip()
+        #expect(manager.currentSong?.songName == "b")
+        manager.cycleRepeatMode()
+        let last = try #require(loaded)
+        last.stop()
+        manager.audioPlayerDidFinishPlaying(last, successfully: true)
+        try await Task.sleep(for: .milliseconds(30))
+        #expect(manager.currentSong?.songName == "b")
+        #expect(manager.isPaused)
+        #expect(manager.currentTime == 0)
+    }
+
+    @Test func sleepTimerCanBeReplacedAndCancelledWithoutPausing() throws {
+        let manager = manager(loading: songs("a"))
+        defer { stop(manager) }
+        manager.musicPlayPause()
+        manager.setSleepTimer(minutes: 5)
+        let end = try #require(manager.sleepTimerEnd)
+        manager.setSleepTimer(minutes: 10)
+        let newEnd = try #require(manager.sleepTimerEnd)
+        #expect(newEnd > end)
+        manager.setSleepTimer(minutes: 0)
+        #expect(manager.sleepTimerEnd == nil)
+        #expect(!manager.isPaused)
     }
 }
 

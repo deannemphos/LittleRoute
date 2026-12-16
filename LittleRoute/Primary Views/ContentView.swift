@@ -4,70 +4,88 @@ import UniformTypeIdentifiers
 import UIKit
 
 struct ContentView: View {
+    @Binding var idle: Bool
     private let audioManager = AudioPlayerManager.shared
     @Environment(\.modelContext) private var modelContext
     @Environment(\.modelStoreHealth) private var storeHealth
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.openURL) private var openURL
     @Environment(LocationHandler.self) private var locationHandler
     @Environment(ContextDetector.self) private var contextDetector
     @State private var queueDrawerOpen = false
     @State private var showLibrary = false
     @State private var showFileImporter = false
+    @State private var showImportResult = false
     @State private var showExpandedMap = false
     @State private var showSettings = false
     @AppStorage(AppTheme.storageKey) private var themeRaw = AppTheme.minimal.rawValue
-    @ScaledMetric(relativeTo: .caption) private var arcScaleProbe: CGFloat = CurvedText.Metrics.probeBase
+    @AppStorage("adaptationEnabled") private var adaptationEnabled = false
+    @AppStorage("contextLocked") private var contextLocked = false
+    @Environment(\.effectsEnabled) private var effectsEnabled
+    @State private var showDetails = false
+    @State private var transportTap = 0
 
     private var theme: AppTheme { AppTheme.current(from: themeRaw) }
-    private var arcScale: CGFloat { CurvedText.Metrics.scale(fromProbe: arcScaleProbe) }
-    private var arcReach: CGFloat { 18 * arcScale + CurvedText.Metrics.glyphOverhang(fontSize: 14 * arcScale) }
+    private var covered: Bool {
+        queueDrawerOpen || showLibrary || showExpandedMap || showSettings || showDetails || showFileImporter
+    }
+
+    private var canIdle: Bool {
+        adaptationEnabled && !contextLocked && audioManager.hasLibrarySongs && audioManager.isPaused
+            && !showExpandedMap && !showDetails && !showSettings
+    }
 
     var body: some View {
         ZStack {
             Color.clear.background(theme.background).ignoresSafeArea()
             GeometryReader { proxy in
-                let diameter = max(150, min(320, min(proxy.size.width - 2 * (8 + arcReach), proxy.size.height * 0.42)))
+                let diameter = max(112, min(300, proxy.size.width - 64, proxy.size.height - 412))
                 ScrollView {
-                    VStack(spacing: 12) {
-                        header
-                        discStack(diameter: diameter).padding(.top, dynamicTypeSize.isAccessibilitySize ? 8 : max(30, arcReach))
-                        if dynamicTypeSize.isAccessibilitySize {
-                            VStack {
-                                Text(audioManager.currentSong?.title ?? "No song playing").font(.headline)
-                                Text(audioManager.currentSong?.artist ?? "").font(.subheadline)
+                    VStack(spacing: 10) {
+                        discStack(diameter: diameter)
+                        if audioManager.hasLibrarySongs {
+                            if audioManager.songQueue.isEmpty {
+                                Text("No matches for this area").font(.headline)
+                                Button("Choose Music") { showLibrary = true }.buttonStyle(.borderedProminent)
+                            } else {
+                                header
+                                if effectsEnabled {
+                                    AudioVisualizerView(isPlaying: !covered && !audioManager.isPaused, tint: theme.accent)
+                                }
+                                PlaybackProgressView(audioManager: audioManager)
+                                playbackControls
                             }
-                            .multilineTextAlignment(.center)
-                            .padding(.horizontal)
+                        } else if !storeHealth.isDegraded {
+                            Text("Your music, wherever you go.").font(.title2.bold())
+                            Text("Import MP3s from Files. Listen manually or let nearby places choose your soundtrack.")
+                                .foregroundStyle(theme.secondaryText)
+                            Button("Import Music") { showFileImporter = true }
+                                .buttonStyle(.borderedProminent)
+                                .controlSize(.large)
+                                .disabled(audioManager.isImporting)
+                                .accessibilityIdentifier("firstImport")
                         }
-                        AudioVisualizerView(isPlaying: !audioManager.isPaused, tint: theme.accent)
-                            .frame(width: diameter)
-                        PlaybackProgressView(audioManager: audioManager).frame(width: diameter)
-                        playbackControls
-                        secondaryControls
-                        ContextStatusView(contextDetector: contextDetector, audioManager: audioManager)
-                        locationStatus
-                        Toggle("Variety", isOn: Binding(get: { contextDetector.varietyEnabled }, set: contextDetector.setVarietyEnabled))
-                            .accessibilityHint("Off follows stable geographic zones. On also allows time-based variety after confirmation.")
                         if audioManager.isImporting {
                             ProgressView("Importing songs", value: audioManager.importProgress)
+                            Button("Cancel Import") { audioManager.cancelImport() }
                         }
+                        secondaryControls
+                        contextButton
                     }
-                    .padding(.horizontal)
-                    .padding(.top, 44)
-                    .padding(.bottom)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: 400)
+                    .padding(.horizontal, 24)
+                    .padding(.vertical, 12)
                     .frame(maxWidth: .infinity)
                 }
                 .scrollBounceBehavior(.basedOnSize)
             }
-            .accessibilityHidden(queueDrawerOpen || showExpandedMap || showLibrary || showSettings)
-            .allowsHitTesting(!queueDrawerOpen && !showExpandedMap && !showLibrary && !showSettings)
+            .safeAreaInset(edge: .top) { topBar }
+            .environment(\.effectsEnabled, effectsEnabled && !covered)
+            .accessibilityHidden(covered)
+            .allowsHitTesting(!covered)
             QueueDrawerView(audioManager: audioManager, isOpen: $queueDrawerOpen)
-                .accessibilityHidden(showExpandedMap || showLibrary || showSettings)
-                .allowsHitTesting(!showExpandedMap && !showLibrary && !showSettings)
-            topBar
-                .accessibilityHidden(queueDrawerOpen || showExpandedMap || showLibrary || showSettings)
-                .allowsHitTesting(!queueDrawerOpen && !showExpandedMap && !showLibrary && !showSettings)
+                .accessibilityHidden(covered && !queueDrawerOpen)
+                .allowsHitTesting(!covered || queueDrawerOpen)
         }
         .safeAreaInset(edge: .bottom) {
             if storeHealth.isDegraded {
@@ -75,10 +93,20 @@ struct ContentView: View {
                     .font(.callout).padding().frame(maxWidth: .infinity, alignment: .leading)
                     .background(.regularMaterial)
                     .accessibilityIdentifier("libraryStoreWarning")
-                    .accessibilityHidden(showExpandedMap || showLibrary || showSettings || queueDrawerOpen)
+                    .accessibilityHidden(covered)
             }
         }
+        .onChange(of: covered, initial: true) { _, covered in
+            audioManager.setProgressVisible(!covered)
+        }
+        .task(id: canIdle) {
+            idle = false
+            guard canIdle else { return }
+            do { try await Task.sleep(for: .seconds(60)) } catch { return }
+            idle = true
+        }
         .sheet(isPresented: $showLibrary) { LibraryView() }
+        .sheet(isPresented: $showDetails) { details }
         .sheet(isPresented: $showSettings) {
             SettingsView(contextDetector: contextDetector, locationHandler: locationHandler)
         }
@@ -88,168 +116,189 @@ struct ContentView: View {
         .fileImporter(isPresented: $showFileImporter, allowedContentTypes: [.mp3], allowsMultipleSelection: true) { result in
             switch result {
             case .success(let urls):
-                Task { await audioManager.importSongs(from: urls, modelContext: modelContext) }
+                Task {
+                    await audioManager.importSongs(from: urls, modelContext: modelContext)
+                    showImportResult = !showLibrary && audioManager.importReport != nil
+                }
             case .failure(let error):
                 audioManager.importReport = "The selected files could not be opened: \(error.localizedDescription)"
+                showImportResult = true
             }
         }
         .alert("LittleRoute", isPresented: Binding(
-            get: { audioManager.playbackError != nil || audioManager.importReport != nil },
-            set: { if !$0 { audioManager.clearPlaybackError(); audioManager.importReport = nil } }
+            get: { !covered && (audioManager.playbackError != nil || (showImportResult && audioManager.importReport != nil)) },
+            set: { if !$0 { audioManager.clearPlaybackError(); showImportResult = false } }
         )) {
-            Button("OK") { audioManager.clearPlaybackError(); audioManager.importReport = nil }
+            if audioManager.playbackError == nil {
+                if !audioManager.lastImportedNames.isEmpty && audioManager.isPaused && !audioManager.songQueue.isEmpty {
+                    Button("Play Now") { audioManager.importReport = nil; audioManager.musicPlayPause() }
+                }
+                Button("Open Library") { showLibrary = true }
+            }
+            Button("Done", role: .cancel) {
+                if audioManager.playbackError == nil { audioManager.importReport = nil }
+                audioManager.clearPlaybackError()
+            }
         } message: {
             Text(audioManager.playbackError ?? audioManager.importReport ?? "")
-        }
-        .onAppear {
-            if !PlaybackCoordinator.isTesting { locationHandler.requestLocationAuthorization() }
         }
     }
 
     private var header: some View {
         VStack(spacing: 4) {
-            Text("LittleRoute")
-                .themedFont(.wordmark, theme: theme)
-                .lineLimit(1).minimumScaleFactor(0.6)
-                .foregroundStyle(theme.titleStyle)
+            Text(audioManager.currentSong?.title ?? "Choose a song")
+                .font(.title2.bold()).lineLimit(2)
                 .accessibilityAddTraits(.isHeader)
-            ContextRingView(context: audioManager.currentContext, diameter: 24,
-                            color: audioManager.currentContext.tintColor, isPlaying: !audioManager.isPaused)
-            Text(audioManager.currentContext.displayName)
-                .themedFont(.contextLabel, theme: theme)
+            Text(audioManager.currentSong?.artist ?? "Unknown Artist")
+                .font(.subheadline).lineLimit(2)
                 .foregroundStyle(theme.secondaryText)
-                .accessibilityLabel("Current music context, \(audioManager.currentContext.displayName)")
         }
     }
 
     private func discStack(diameter: CGFloat) -> some View {
-        ZStack {
-            // Only one interactive map is alive while the expanded map is open.
-            if !showExpandedMap {
+        Button { showExpandedMap = true } label: {
+            ZStack(alignment: .bottomTrailing) {
                 SpinningAlbumView(audioManager: audioManager, diameter: diameter)
-                MapView(contextDetector: contextDetector, context: audioManager.currentContext)
-                    .frame(width: diameter * 0.8125, height: diameter * 0.8125)
-                    .clipShape(Circle())
-                    .overlay(Circle().strokeBorder(theme.rim, lineWidth: theme.rimWidth))
-                    .shadow(color: theme.shadowColor, radius: 8)
-            } else {
-                Circle().fill(Color(.secondarySystemBackground)).frame(width: diameter, height: diameter)
-            }
-            if !dynamicTypeSize.isAccessibilitySize {
-                CurvedText(text: audioManager.currentSong?.title ?? "No song playing",
-                           radius: diameter / 2 + 18 * arcScale, fontSize: 14,
-                           color: theme.primaryText,
-                           spokenLabel: "Now playing, \(audioManager.currentSong?.title ?? "no song")")
-                CurvedText(text: audioManager.currentSong?.artist ?? "Unknown Artist",
-                           radius: diameter / 2 + 8 * arcScale, fontSize: 12,
-                           color: theme.secondaryText,
-                           spokenLabel: "Artist, \(audioManager.currentSong?.artist ?? "unknown")")
+                    .overlay {
+                        if adaptationEnabled && !contextLocked && contextDetector.snapshot != nil && !covered {
+                            ZonePreview(contextDetector: contextDetector)
+                                .frame(width: diameter * 0.8, height: diameter * 0.8)
+                                .clipShape(Circle())
+                        }
+                    }
+                Image(systemName: "map.fill")
+                    .frame(width: 44, height: 44)
+                    .background(.regularMaterial, in: Circle())
             }
         }
+        .buttonStyle(PlayerButtonStyle())
+        .accessibilityLabel("Expand Map")
+        .accessibilityIdentifier("expandContextMap")
     }
 
     private var playbackControls: some View {
-        HStack(spacing: 28) {
-            Button { audioManager.previous() } label: { Image(systemName: "backward.fill") }
+        HStack(spacing: 22) {
+            Button { transportTap += 1; audioManager.previous() } label: { Image(systemName: "backward.fill") }
                 .buttonStyle(ThemedRoundButtonStyle(theme: theme, size: 60, tint: Y2K.purple))
                 .accessibilityLabel("Previous song")
-            Button { audioManager.musicPlayPause() } label: {
+            Button { transportTap += 1; audioManager.musicPlayPause() } label: {
                 Image(systemName: audioManager.isPaused ? "play.fill" : "pause.fill")
             }
             .buttonStyle(ThemedRoundButtonStyle(theme: theme, size: 80, tint: Y2K.pink))
             .accessibilityLabel(audioManager.isPaused ? "Play" : "Pause")
-            Button { audioManager.skip() } label: { Image(systemName: "forward.fill") }
+            Button { transportTap += 1; audioManager.skip() } label: { Image(systemName: "forward.fill") }
                 .buttonStyle(ThemedRoundButtonStyle(theme: theme, size: 60, tint: Y2K.purple))
                 .accessibilityLabel("Next song")
         }
         .disabled(audioManager.songQueue.isEmpty)
+        .sensoryFeedback(.impact(weight: .light), trigger: transportTap)
     }
 
     private var secondaryControls: some View {
-        VStack(spacing: 8) {
-            ViewThatFits(in: .horizontal) {
-                HStack { shuffleButton; refreshButton }
-                VStack { shuffleButton; refreshButton }
+        HStack(spacing: 22) {
+            if !audioManager.songQueue.isEmpty {
+                Button { audioManager.toggleShuffle() } label: {
+                    Image(systemName: "shuffle")
+                        .frame(width: 44, height: 44)
+                        .background(.primary.opacity(audioManager.isShuffled ? 0.14 : 0), in: Circle())
+                }
+                .accessibilityLabel("Shuffle")
+                .accessibilityValue(audioManager.isShuffled ? "On" : "Off")
+                .sensoryFeedback(.selection, trigger: audioManager.isShuffled)
             }
-            ViewThatFits(in: .horizontal) {
-                HStack { expandButton; queueButton }
-                VStack { expandButton; queueButton }
+            Button { queueDrawerOpen = true } label: { Label("Queue", systemImage: "list.bullet") }
+                .accessibilityIdentifier("openQueue")
+            if !audioManager.songQueue.isEmpty {
+                Button { audioManager.cycleRepeatMode() } label: {
+                    Image(systemName: audioManager.repeatLabel == "Repeat One" ? "repeat.1" : "repeat")
+                        .opacity(audioManager.repeatLabel == "Repeat Off" ? 0.5 : 1)
+                }
+                .accessibilityLabel(audioManager.repeatLabel)
+                .sensoryFeedback(.selection, trigger: audioManager.repeatLabel)
             }
-            .buttonStyle(.bordered)
         }
+        .buttonStyle(PlayerButtonStyle())
     }
 
-    private var shuffleButton: some View {
-        Button { audioManager.toggleShuffle() } label: { Label("Shuffle", systemImage: "shuffle") }
-            .buttonStyle(ThemedPillButtonStyle(theme: theme, tint: Y2K.cyan, isActive: audioManager.isShuffled))
-            .accessibilityValue(audioManager.isShuffled ? "On" : "Off")
+    private var contextSummary: String {
+        if !adaptationEnabled { return "How location works" }
+        if contextLocked { return "Context locked" }
+        if idle { return "Adaptation paused" }
+        if locationHandler.locationMessage != nil { return "Check location" }
+        if audioManager.isKeepingPreviousQueue { return "Keeping your previous queue" }
+        if let candidate = contextDetector.candidateContext { return "Entering \(candidate.displayName)…" }
+        if audioManager.queueSource == .all { return "Using fallback music" }
+        return audioManager.currentContext.displayName
     }
 
-    private var refreshButton: some View {
-        Button { contextDetector.refreshNow() } label: {
-            Label(contextDetector.isSearching ? "Refreshing" : "Refresh Zones", systemImage: "arrow.triangle.2.circlepath")
-        }
-        .buttonStyle(ThemedPillButtonStyle(theme: theme, tint: Y2K.lime))
-        .disabled(contextDetector.isSearching)
-        .accessibilityHint("Refreshes nearby zones without bypassing stable switching.")
-    }
-
-    private var expandButton: some View {
-        Button { showExpandedMap = true } label: {
-            Label("Expand Map", systemImage: "arrow.up.left.and.arrow.down.right").frame(minHeight: 44)
-        }
-        .accessibilityIdentifier("expandContextMap")
-    }
-
-    private var queueButton: some View {
-        Button { queueDrawerOpen.toggle() } label: { Label("Queue", systemImage: "list.bullet").frame(minHeight: 44) }
-            .accessibilityIdentifier("openQueue")
-    }
-
-    @ViewBuilder private var locationStatus: some View {
-        if let message = locationHandler.locationMessage {
-            Text(message).font(.callout).multilineTextAlignment(.center)
-            Button("Open Location Settings") {
-                if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
+    private var contextButton: some View {
+        Button { showDetails = true } label: {
+            HStack {
+                Label(contextSummary, systemImage: contextLocked && adaptationEnabled ? "lock.fill" : "location")
+                Image(systemName: "chevron.up").font(.caption).accessibilityHidden(true)
             }
-            .frame(minHeight: 44)
         }
-        if locationHandler.authorizationStatus == .authorizedWhenInUse {
-            Button("Enable Background Adaptation") { locationHandler.requestBackgroundAuthorization() }
-                .frame(minHeight: 44)
-                .accessibilityHint("Requests permission to keep adapting music when your phone is locked.")
+        .font(.subheadline)
+        .buttonStyle(PlayerButtonStyle())
+        .accessibilityIdentifier("musicDetails")
+    }
+
+    private var details: some View {
+        NavigationStack {
+            Form {
+                if adaptationEnabled {
+                    Toggle("Lock Current Context", isOn: $contextLocked)
+                    if let message = locationHandler.locationMessage {
+                        Text(message)
+                        Button("Open Location Settings") {
+                            if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
+                        }
+                    }
+                    if !contextLocked {
+                        ContextStatusView(contextDetector: contextDetector, audioManager: audioManager)
+                    }
+                } else {
+                    Text("Tag songs in My Music. LittleRoute can switch queues when you settle into a new place, like a park or gym. Background adaptation is optional.")
+                    Button("Enable Location Adaptation") {
+                        contextLocked = false
+                        adaptationEnabled = true
+                    }
+                    .disabled(!audioManager.hasLibrarySongs || storeHealth.isDegraded)
+                    if !audioManager.hasLibrarySongs { Text("Import music first to enable adaptation.") }
+                }
+                LabeledContent("Songs in queue", value: audioManager.songQueue.count.formatted())
+            }
+            .navigationTitle("Why This Music?")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { Button("Done") { showDetails = false } }
         }
+        .presentationDetents([.medium, .large])
     }
 
     private var topBar: some View {
-        VStack {
-            HStack {
-                Button { showLibrary = true } label: {
-                    Image(systemName: "music.note.list").frame(minWidth: 44, minHeight: 44)
-                }
-                .accessibilityLabel("Music library")
-                .accessibilityIdentifier("openLibrary")
-                Button { showFileImporter = true } label: {
-                    Image(systemName: "plus.circle").frame(minWidth: 44, minHeight: 44)
-                }
-                .accessibilityLabel("Import songs")
-                .disabled(storeHealth.isDegraded || audioManager.isImporting)
-                Spacer()
-                Button { showSettings = true } label: {
-                    Image(systemName: "gearshape").frame(minWidth: 44, minHeight: 44)
-                }
-                .accessibilityLabel("Settings")
-                .accessibilityIdentifier("openSettings")
-                Button { themeRaw = theme.next.rawValue } label: {
-                    Image(systemName: "paintbrush.fill").frame(minWidth: 44, minHeight: 44)
-                }
-                .accessibilityLabel("Change theme")
-                .accessibilityValue(theme.rawValue)
-                .accessibilityHint("Switches to \(theme.next.rawValue).")
+        HStack {
+            Button { showLibrary = true } label: {
+                Image(systemName: "music.note.list")
             }
-            .padding(.horizontal)
-            .background(.regularMaterial)
+            .accessibilityLabel("Music library")
+            .accessibilityIdentifier("openLibrary")
+            Button { showFileImporter = true } label: {
+                Image(systemName: "plus.circle")
+            }
+            .accessibilityLabel("Import songs")
+            .disabled(storeHealth.isDegraded || audioManager.isImporting)
             Spacer()
+            Text("LittleRoute").font(.headline).foregroundStyle(theme.titleStyle)
+                .lineLimit(1).minimumScaleFactor(0.75)
+            Spacer()
+            Button { showSettings = true } label: {
+                Image(systemName: "gearshape")
+            }
+            .accessibilityLabel("Settings")
+            .accessibilityIdentifier("openSettings")
         }
+        .buttonStyle(PlayerButtonStyle())
+        .padding(.horizontal)
+        .background(.regularMaterial)
     }
 }

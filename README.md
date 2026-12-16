@@ -39,12 +39,18 @@ MapKit may omit places. Ground outside the loaded core is unknown, not a confirm
 Traveling zone. Sub-mesh islands may be missed; synthetic reference fixtures are
 checked outside a 20 m boundary-ambiguity band.
 
+**Adaptation is opt-in.** Import MP3s before enabling location in the player or
+Settings. Manual selection locks the context until you unlock it. Tracking
+stops while locked or without music. After a minute paused outside the map,
+settings or context details, tracking sleeps until needed. Background tracking
+requires active playback, Always access and an explicit opt-in.
+
 **Stable mode is the default.** Crossing an outline does not immediately change
 music. Automatic changes require:
 
 - Fresh, ordered fixes with horizontal accuracy at most 50 m.
 - A position more than `max(25 m, reported accuracy)` inside the candidate.
-- At least 30 seconds and three consistent fixes, with no evidence gap over 15 seconds.
+- At least 30 seconds (15 or 60 seconds optionally) and three consistent fixes, with no evidence gap over 15 seconds.
 - At least 90 seconds since the last confirmed music-context change.
 
 Refresh Zones updates nearby data without bypassing these rules. Switch Now is
@@ -62,21 +68,29 @@ last confirmed music rather than guessing a new context.
 ## Playback and library
 
 Context queues contain exact tagged matches. When there are none, songs tagged
-All are used with a visible fallback explanation; All is not a universal tag.
+All (shown as Fallback) are used; All is not a universal tag. An automatic
+switch with neither keeps the surviving tracks in the previous playable queue.
 A current eligible song keeps its player and playhead. Transport, seek, library
 edits and newer context changes cancel obsolete fade work. Transitions use
-cancellable fade-out/fade-in, not simultaneous two-player blending.
+cancellable fade-out/fade-in by default. Settings also offers immediate
+switching or finishing the current song. Launch restores a matching saved
+position without starting playback.
 
-MP3 imports have progress and per-batch results, serialized updates, staged file
+MP3 imports have cancellation, progress and per-batch results, serialized updates, staged file
 replacement and save-failure compensation. Library deletion requires confirmation.
 Search and title/artist sorting do not filter the playback library. Tags without
 an automatic detector remain stored and are labeled accordingly.
 
+Tap a song title to play, the tag to edit contexts, or the heart to favorite.
+Recent keeps the last 50 plays locally and can be cleared. Shuffle defers
+recently played tracks. Use Preview Songs on the map to check matches without
+changing the queue or enabling location.
+
 Artwork requests are track-bound and downsampled off the main actor. Progress
 updates live in a separate seek-control view. Decorative motion stops when hidden,
-backgrounded or Reduce Motion is enabled; disc/ring motion also stops when paused.
-The player preserves its disc aesthetic with wrapping track text at accessibility
-sizes and explicit map/queue controls.
+backgrounded or Reduce Motion is enabled. Low Energy and iOS Low Power Mode
+disable disc rotation and spectrum analysis. The disc previews zone outlines;
+tap it to open the interactive map. Tap the status below Queue for details.
 
 ## Validation and release limitations
 

@@ -3,7 +3,12 @@ import AVFoundation
 import MediaPlayer
 import Observation
 import SwiftData
+import UIKit
 import os
+
+extension Song {
+    var listeningID: String { (isImported ? "import:" : "bundle:") + songName }
+}
 
 @MainActor
 @Observable
@@ -15,20 +20,37 @@ class AudioPlayerManager: NSObject, AVAudioPlayerDelegate {
     var currentContext: MusicContext = .all
     var currentSong: Song?
     private(set) var songQueue: [Song] = []
+    private(set) var hasLibrarySongs = false
+    private(set) var isLibraryQueue = false
+    private(set) var isKeepingPreviousQueue = false
+    private(set) var sleepTimerEnd: Date?
+    private enum RepeatMode: String {
+        case all = "Repeat All", one = "Repeat One", off = "Repeat Off"
+    }
+    private var repeatMode = RepeatMode.all
+    var repeatLabel: String { repeatMode.rawValue }
     public private(set) var queueSource: MusicContext = .all
     public private(set) var playbackError: String?
     public var importReport: String?
     public private(set) var isImporting = false
     public private(set) var importProgress: Double = 0
+    private(set) var lastImportedNames: Set<String> = []
+    var history: ListeningHistory
 
+    @ObservationIgnored private var recordedPlay = false
     @ObservationIgnored private var orderedQueue: [Song] = []
     @ObservationIgnored private var retainedModelContexts: [ObjectIdentifier: ModelContext] = [:]
+    @ObservationIgnored private var playingModelContext: ModelContext?
     @ObservationIgnored private var audioPlayer: (any SongPlayer)?
     @ObservationIgnored private var loadedSongName: String?
     @ObservationIgnored private var loadedSource: Bool?
     @ObservationIgnored private var currentIndex: Int?
     @ObservationIgnored private var playbackTimer: Timer?
-    @ObservationIgnored private var ticksSinceNowPlayingSync = 0
+    @ObservationIgnored private var progressVisible = true
+    @ObservationIgnored private var sleepTask: Task<Void, Never>?
+    @ObservationIgnored private let positionStore: UserDefaults?
+    @ObservationIgnored private var triedRestore = false
+    @ObservationIgnored private var restoredPosition = false
     @ObservationIgnored private var transitionTask: Task<Void, Never>?
     @ObservationIgnored private var fadingOutPlayerID: ObjectIdentifier?
     @ObservationIgnored private var generation: UInt = 0
@@ -41,17 +63,20 @@ class AudioPlayerManager: NSObject, AVAudioPlayerDelegate {
     @ObservationIgnored private let managesSystemAudio: Bool
     @ObservationIgnored private let saveChanges: (ModelContext) throws -> Void
 
-    static let shared = AudioPlayerManager()
+    static let shared = AudioPlayerManager(positionStore: .standard)
 
     // The factory accepts real AVAudioPlayers so tests can use generated audio,
     // including players that reject prepare/play, without registering system controls.
     init(playerFactory: ((Song) throws -> AVAudioPlayer)? = nil,
          musicDirectory: URL = AudioPlayerManager.importedMusicDirectory,
          managesSystemAudio: Bool = true,
+         positionStore: UserDefaults? = nil,
          saveChanges: @escaping (ModelContext) throws -> Void = { try $0.save() }) {
         self.playerFactory = playerFactory
         self.musicDirectory = musicDirectory
         self.managesSystemAudio = managesSystemAudio
+        self.positionStore = positionStore
+        self.history = ListeningHistory(store: positionStore)
         self.saveChanges = saveChanges
         super.init()
         if managesSystemAudio {
@@ -63,6 +88,7 @@ class AudioPlayerManager: NSObject, AVAudioPlayerDelegate {
 
     deinit {
         transitionTask?.cancel()
+        sleepTask?.cancel()
         NotificationCenter.default.removeObserver(self)
     }
 
@@ -117,6 +143,24 @@ class AudioPlayerManager: NSObject, AVAudioPlayerDelegate {
                            name: AVAudioSession.interruptionNotification, object: session)
         center.addObserver(self, selector: #selector(handleRouteChange(_:)),
                            name: AVAudioSession.routeChangeNotification, object: session)
+        center.addObserver(self, selector: #selector(backgrounded(_:)),
+                           name: UIApplication.didEnterBackgroundNotification, object: nil)
+        center.addObserver(self, selector: #selector(foregrounded(_:)),
+                           name: UIApplication.didBecomeActiveNotification, object: nil)
+    }
+
+    @objc private func backgrounded(_ notification: Notification) {
+        stopPlaybackTimer()
+        savePosition()
+    }
+
+    @objc private func foregrounded(_ notification: Notification) {
+        startPlaybackTimer()
+    }
+
+    func setProgressVisible(_ visible: Bool) {
+        progressVisible = visible
+        startPlaybackTimer()
     }
 
     @objc nonisolated private func handleInterruption(_ notification: Notification) {
@@ -215,28 +259,75 @@ class AudioPlayerManager: NSObject, AVAudioPlayerDelegate {
         wasPlayingBeforeInterruption = false
     }
 
-    private func resolveQueue(context: MusicContext, shuffle: Bool, songs: [Song]) {
-        withExtendedLifetime(songs.compactMap(\.modelContext)) {
-            currentContext = context
-            isShuffled = shuffle
-            let exact = songs.filter { $0.isTagged(context) }
-            queueSource = exact.isEmpty ? .all : context
-            orderedQueue = exact.isEmpty ? songs.filter { $0.isTagged(.all) } : exact
-            songQueue = shuffle ? orderedQueue.shuffled() : orderedQueue
-            refreshRetainedModelContexts()
-            currentIndex = matchingCurrentIndex()
+    private struct Track: Hashable {
+        let name: String
+        let imported: Bool
+
+        init(_ song: Song) {
+            name = song.songName
+            imported = song.isImported
         }
     }
 
-    private func refreshRetainedModelContexts() {
+    private func resolveQueue(context: MusicContext, shuffle: Bool, songs: [Song],
+                              automatic: Bool = false) {
+        hasLibrarySongs = !songs.isEmpty
+        if automatic || songs.isEmpty || context != currentContext { isLibraryQueue = false }
+        if isLibraryQueue {
+            setQueue(songs, shuffle: shuffle)
+            return
+        }
+        var matches = songs.filter { $0.isTagged(context) }
+        var source = context
+        if matches.isEmpty && context != .all {
+            source = .all
+            matches = songs.filter { $0.isTagged(.all) }
+        }
+        let canKeep = automatic || (isKeepingPreviousQueue && context == currentContext)
+        isKeepingPreviousQueue = false
+        if matches.isEmpty, canKeep, !songs.isEmpty, audioPlayer != nil {
+            let fresh = Dictionary(songs.map { (Track($0), $0) }, uniquingKeysWith: { first, _ in first })
+            matches = orderedQueue.compactMap { fresh[Track($0)] }
+            if !matches.isEmpty {
+                source = queueSource
+                isKeepingPreviousQueue = true
+            }
+        }
+        currentContext = context
+        queueSource = source
+        setQueue(matches, shuffle: shuffle)
+    }
+
+    private func setQueue(_ songs: [Song], shuffle: Bool) {
+        // SwiftData fetches have no implicit order. Explicit in-memory queues do.
+        if songs.first?.modelContext != nil && !isKeepingPreviousQueue {
+            orderedQueue = songs.sorted {
+                let comparison = $0.title.localizedStandardCompare($1.title)
+                return comparison == .orderedSame ? $0.songName < $1.songName : comparison == .orderedAscending
+            }
+        } else {
+            orderedQueue = songs
+        }
+        if shuffle && isShuffled {
+            var fresh = Dictionary(orderedQueue.map { (Track($0), $0) }, uniquingKeysWith: { first, _ in first })
+            let survivors = songQueue.compactMap { fresh.removeValue(forKey: Track($0)) }
+            songQueue = survivors + history.shuffled(Array(fresh.values), id: \.listeningID)
+        } else {
+            songQueue = shuffle ? shuffledQueue() : orderedQueue
+        }
+        isShuffled = shuffle
+        currentIndex = matchingCurrentIndex()
         var contexts: [ObjectIdentifier: ModelContext] = [:]
-        // The outgoing track can still be active while a different queue fades in.
-        for song in songQueue + orderedQueue + (currentSong.map { [$0] } ?? []) {
+        for song in songQueue {
             if let context = song.modelContext {
                 contexts[ObjectIdentifier(context)] = context
             }
         }
         retainedModelContexts = contexts
+    }
+
+    private func shuffledQueue() -> [Song] {
+        history.shuffled(orderedQueue, current: currentSong?.listeningID, id: \.listeningID)
     }
 
     private func matchingCurrentIndex() -> Int? {
@@ -251,6 +342,10 @@ class AudioPlayerManager: NSObject, AVAudioPlayerDelegate {
         let wasPlaying = !isPaused
         cancelTransition()
         resolveQueue(context: newContext, shuffle: shuffle, songs: songs)
+        if !triedRestore {
+            triedRestore = true
+            if keepCurrentSong, !wasPlaying, restorePosition(from: songs) { return }
+        }
         settleQueue(keepCurrentSong: keepCurrentSong, autoplay: wasPlaying)
     }
 
@@ -261,14 +356,13 @@ class AudioPlayerManager: NSObject, AVAudioPlayerDelegate {
             deactivateSession()
             return
         }
-        if keepCurrentSong, let index = matchingCurrentIndex() {
+        if keepCurrentSong, let index = currentIndex, audioPlayer != nil {
             if reloadCurrentSong {
                 if loadSong(at: index), autoplay { playLoadedSong() }
                 return
             }
-            currentIndex = index
             currentSong = songQueue[index]
-            refreshRetainedModelContexts()
+            playingModelContext = currentSong?.modelContext
             if autoplay && isPaused { playLoadedSong() }
             updateNowPlayingInfo()
             return
@@ -279,11 +373,11 @@ class AudioPlayerManager: NSObject, AVAudioPlayerDelegate {
     // One fade-out/fade-in, never two audible players. No delayed closure owns a
     // library snapshot: every reload invalidates this generation and resolves afresh.
     public func switchContext(to newContext: MusicContext, songs: [Song],
-                              fadeDuration: TimeInterval = 1.5) {
+                              fadeDuration: TimeInterval = 1.5, finishCurrent: Bool = false) {
         let wasPlaying = !isPaused
         cancelTransition()
-        resolveQueue(context: newContext, shuffle: isShuffled, songs: songs)
-        if matchingCurrentIndex() != nil {
+        resolveQueue(context: newContext, shuffle: isShuffled, songs: songs, automatic: true)
+        if currentIndex != nil {
             settleQueue(keepCurrentSong: true, autoplay: wasPlaying)
             return
         }
@@ -291,6 +385,7 @@ class AudioPlayerManager: NSObject, AVAudioPlayerDelegate {
             settleQueue(keepCurrentSong: true, autoplay: wasPlaying)
             return
         }
+        if finishCurrent { return }
         let duration = fadeDuration.isFinite ? min(30, max(0, fadeDuration)) : 0
         let token = generation
         let playerID = ObjectIdentifier(player)
@@ -323,7 +418,7 @@ class AudioPlayerManager: NSObject, AVAudioPlayerDelegate {
     }
 
     public func startPlaybackIfNothingElseIsPlaying() {
-        guard !songQueue.isEmpty, isPaused else { return }
+        guard !restoredPosition, currentSong != nil, isPaused else { return }
         guard !managesSystemAudio || !AVAudioSession.sharedInstance().isOtherAudioPlaying else { return }
         musicPlayPause()
     }
@@ -333,7 +428,7 @@ class AudioPlayerManager: NSObject, AVAudioPlayerDelegate {
         if !isPaused {
             pauseLoadedSong()
         } else {
-            if matchingCurrentIndex() == nil {
+            if currentIndex == nil || audioPlayer == nil {
                 guard !songQueue.isEmpty, loadSong(at: currentIndex ?? 0) else { return }
             }
             playLoadedSong()
@@ -344,6 +439,7 @@ class AudioPlayerManager: NSObject, AVAudioPlayerDelegate {
         audioPlayer?.pause()
         currentTime = audioPlayer?.currentTime ?? 0
         isPaused = true
+        savePosition()
         stopPlaybackTimer()
         updateNowPlayingInfo()
     }
@@ -362,6 +458,12 @@ class AudioPlayerManager: NSObject, AVAudioPlayerDelegate {
         }
         playbackError = nil
         isPaused = false
+        restoredPosition = false
+        if !recordedPlay, let currentSong {
+            history.record(currentSong.listeningID)
+            recordedPlay = true
+        }
+        savePosition()
         startPlaybackTimer()
         updateNowPlayingInfo()
         return true
@@ -371,29 +473,85 @@ class AudioPlayerManager: NSObject, AVAudioPlayerDelegate {
         cancelTransition()
         guard !songQueue.isEmpty else { return }
         let next = currentIndex.map { ($0 + 1) % songQueue.count } ?? 0
-        if loadSong(at: next) { playLoadedSong() }
+        if loadSong(at: next, avoidingCurrent: true) { playLoadedSong() }
     }
 
     public func previous() {
         cancelTransition()
         guard !songQueue.isEmpty else { return }
         let previous = currentIndex.map { ($0 - 1 + songQueue.count) % songQueue.count } ?? 0
-        if loadSong(at: previous) { playLoadedSong() }
+        if loadSong(at: previous, step: -1, avoidingCurrent: true) { playLoadedSong() }
     }
 
     public func play(song: Song) {
-        cancelTransition()
         guard let index = songQueue.firstIndex(where: {
             $0.songName == song.songName && $0.isImported == song.isImported
         }) else { return }
-        if loadSong(at: index) { playLoadedSong() }
+        cancelTransition()
+        if prepareSong(at: index) { playLoadedSong() }
+    }
+
+    func playFromLibrary(_ song: Song, songs: [Song]) {
+        let track = Track(song)
+        guard songs.contains(where: { Track($0) == track }) else { return }
+        useLibraryQueue(songs)
+        play(song: song)
+    }
+
+    private func useLibraryQueue(_ songs: [Song]) {
+        hasLibrarySongs = true
+        isKeepingPreviousQueue = false
+        isLibraryQueue = true
+        queueSource = .all
+        setQueue(songs, shuffle: isShuffled)
+    }
+
+    func playNext(_ song: Song) {
+        let track = Track(song)
+        let current = currentSong.map(Track.init)
+        guard current != track else { return }
+        hasLibrarySongs = true
+        func insertNext(in queue: inout [Song]) {
+            queue.removeAll { Track($0) == track }
+            let index = queue.firstIndex { Track($0) == current }
+            queue.insert(song, at: index.map { $0 + 1 } ?? 0)
+        }
+        insertNext(in: &orderedQueue)
+        insertNext(in: &songQueue)
+        if let context = song.modelContext { retainedModelContexts[ObjectIdentifier(context)] = context }
+        currentIndex = matchingCurrentIndex()
+        if audioPlayer == nil { loadSong(at: 0) }
+    }
+
+    func cycleRepeatMode() {
+        switch repeatMode {
+        case .all: repeatMode = .one
+        case .one: repeatMode = .off
+        case .off: repeatMode = .all
+        }
+    }
+
+    func setSleepTimer(minutes: Int) {
+        sleepTask?.cancel()
+        sleepTask = nil
+        sleepTimerEnd = nil
+        guard minutes > 0 else { return }
+        let seconds = Double(minutes) * 60
+        sleepTimerEnd = Date().addingTimeInterval(seconds)
+        sleepTask = Task { @MainActor [weak self] in
+            do { try await Task.sleep(for: .seconds(seconds)) } catch { return }
+            guard let self, !Task.isCancelled else { return }
+            self.sleepTimerEnd = nil
+            self.cancelTransition()
+            self.pauseLoadedSong()
+        }
     }
 
     public func toggleShuffle() {
         let wasPlaying = !isPaused
         cancelTransition()
         isShuffled.toggle()
-        songQueue = isShuffled ? orderedQueue.shuffled() : orderedQueue
+        songQueue = isShuffled ? shuffledQueue() : orderedQueue
         currentIndex = matchingCurrentIndex()
         settleQueue(keepCurrentSong: true, autoplay: wasPlaying)
     }
@@ -403,11 +561,47 @@ class AudioPlayerManager: NSObject, AVAudioPlayerDelegate {
         cancelTransition()
         player.currentTime = min(songLength, max(0, time))
         currentTime = player.currentTime
+        savePosition()
         updateNowPlayingInfo()
     }
 
+    private func savePosition() {
+        guard let positionStore, let loadedSongName, let loadedSource, let audioPlayer else { return }
+        positionStore.set(["name": loadedSongName, "imported": loadedSource, "time": audioPlayer.currentTime],
+                          forKey: "playbackPosition")
+    }
+
+    private func restorePosition(from songs: [Song]) -> Bool {
+        guard let saved = positionStore?.dictionary(forKey: "playbackPosition"),
+              let name = saved["name"] as? String, let imported = saved["imported"] as? Bool,
+              let time = saved["time"] as? Double, time.isFinite, time >= 0,
+              let song = songs.first(where: { $0.songName == name && $0.isImported == imported }) else { return false }
+        var index = songQueue.firstIndex { $0 === song }
+        if index == nil {
+            useLibraryQueue(songs)
+            index = songQueue.firstIndex { $0 === song }
+        }
+        guard let index, prepareSong(at: index) else { return false }
+        restoredPosition = true
+        seek(to: time < songLength ? time : 0)
+        return true
+    }
+
     @discardableResult
-    private func loadSong(at index: Int) -> Bool {
+    private func loadSong(at index: Int, step: Int = 1, avoidingCurrent: Bool = false,
+                          wrap: Bool = true) -> Bool {
+        let count = songQueue.count
+        let excluded = avoidingCurrent && count > 1 && audioPlayer != nil ? currentIndex : nil
+        for offset in 0..<count {
+            let candidate = index + offset * step
+            if !wrap && candidate >= count { break }
+            let next = (candidate + count) % count
+            if next != excluded, prepareSong(at: next) { return true }
+        }
+        return false
+    }
+
+    private func prepareSong(at index: Int) -> Bool {
         guard songQueue.indices.contains(index) else { return false }
         let song = songQueue[index]
         do {
@@ -432,7 +626,7 @@ class AudioPlayerManager: NSObject, AVAudioPlayerDelegate {
             }
             audioPlayer = prepared
             currentSong = song
-            refreshRetainedModelContexts()
+            playingModelContext = song.modelContext
             loadedSongName = song.songName
             loadedSource = song.isImported
             currentIndex = index
@@ -455,10 +649,11 @@ class AudioPlayerManager: NSObject, AVAudioPlayerDelegate {
         (audioPlayer as? AVAudioPlayer)?.delegate = nil
         audioPlayer?.stop()
         audioPlayer = nil
+        recordedPlay = false
         loadedSongName = nil
         loadedSource = nil
         currentSong = nil
-        refreshRetainedModelContexts()
+        playingModelContext = nil
         currentIndex = nil
         isPaused = true
         currentTime = 0
@@ -475,12 +670,27 @@ class AudioPlayerManager: NSObject, AVAudioPlayerDelegate {
         guard let current = audioPlayer,
               ObjectIdentifier(current) == playerID, !isPaused,
               !current.isPlaying, fadingOutPlayerID != playerID else { return }
-        if flag {
-            skip()
-        } else {
-            cancelTransition()
+        cancelTransition()
+        guard flag else {
             playbackError = "Playback stopped unexpectedly. Try again or reimport this song."
             pauseLoadedSong()
+            return
+        }
+        guard let currentIndex else { skip(); return }
+        switch repeatMode {
+        case .one:
+            seek(to: 0)
+            recordedPlay = false
+            playLoadedSong()
+        case .all:
+            if loadSong(at: currentIndex + 1) { playLoadedSong() }
+        case .off:
+            if currentIndex + 1 == songQueue.count {
+                pauseLoadedSong()
+                seek(to: 0)
+            } else if loadSong(at: currentIndex + 1, wrap: false) {
+                playLoadedSong()
+            }
         }
     }
 
@@ -498,28 +708,18 @@ class AudioPlayerManager: NSObject, AVAudioPlayerDelegate {
 
     private func startPlaybackTimer() {
         stopPlaybackTimer()
-        ticksSinceNowPlayingSync = 0
+        guard progressVisible, !isPaused, let audioPlayer,
+              !managesSystemAudio || UIApplication.shared.applicationState != .background else { return }
+        currentTime = audioPlayer.currentTime
         playbackTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] timer in
-            guard let self else {
-                timer.invalidate()
-                return
-            }
-            Task { @MainActor [weak self] in
-                guard let self, let player = self.audioPlayer else { return }
+            guard let self else { timer.invalidate(); return }
+            MainActor.assumeIsolated {
+                guard let player = self.audioPlayer else { return }
                 self.currentTime = player.currentTime
-                if !player.isPlaying {
-                    self.stopPlaybackTimer()
-                    // The finish delegate owns advancement; a timer tick must not
-                    // turn its still-current playback intent into a user pause.
-                    return
-                }
-                self.ticksSinceNowPlayingSync += 1
-                if self.ticksSinceNowPlayingSync >= 10 {
-                    self.ticksSinceNowPlayingSync = 0
-                    self.updateNowPlayingInfo()
-                }
+                if !player.isPlaying { self.stopPlaybackTimer() }
             }
         }
+        playbackTimer?.tolerance = 0.1
     }
 
     private func stopPlaybackTimer() {
@@ -590,19 +790,30 @@ class AudioPlayerManager: NSObject, AVAudioPlayerDelegate {
         }
     }
 
+    @ObservationIgnored private var importGeneration: UInt = 0
+
+    func cancelImport() {
+        importGeneration &+= 1
+    }
+
     public func importSongs(from urls: [URL], modelContext: ModelContext,
                             replacingExisting: Bool = false) async {
         let previous = importTask
+        let generation = importGeneration
         pendingImports += 1
         isImporting = true
         let task = Task { @MainActor [weak self] in
             await previous?.value
-            guard let self else { return }
+            guard let self, previous == nil || generation == self.importGeneration else { return }
             await self.performImport(from: urls, container: modelContext.container,
-                                     replacingExisting: replacingExisting)
+                                     replacingExisting: replacingExisting, generation: generation)
         }
         importTask = task
-        await task.value
+        await withTaskCancellationHandler {
+            await task.value
+        } onCancel: {
+            task.cancel()
+        }
         pendingImports -= 1
         if pendingImports == 0 {
             importTask = nil
@@ -614,58 +825,84 @@ class AudioPlayerManager: NSObject, AVAudioPlayerDelegate {
         var imported = 0
         var replaced = 0
         var skipped = 0
-        var failures: [String] = []
+        var failed = 0
+        var examples: [String] = []
         var notes: [String] = []
+        var cancelled = false
+
+        mutating func fail(_ message: String, recovery: Bool = false) {
+            failed += 1
+            if recovery {
+                if examples.count == 3 { examples.removeLast() }
+                examples.insert(message, at: 0)
+            }
+            else if examples.count < 3 { examples.append(message) }
+        }
+
         var text: String {
-            (["\(imported) imported, \(replaced) replaced/repaired, \(skipped) duplicates skipped, \(failures.count) failed."]
-             + failures + notes).joined(separator: "\n")
+            var lines = ["\(imported) imported, \(replaced) replaced/repaired, \(skipped) duplicates skipped, \(failed) failed."]
+            if cancelled { lines.insert("Import cancelled. Completed changes were kept.", at: 0) }
+            lines += examples
+            if failed > examples.count { lines.append("…and \(failed - examples.count) more failures.") }
+            if skipped > 0 { lines.append("Existing audio and tags kept. Use Replace Matching Imports to replace audio.") }
+            return (lines + notes).joined(separator: "\n")
         }
     }
 
-    private func performImport(from urls: [URL], container: ModelContainer, replacingExisting: Bool) async {
+    private func performImport(from urls: [URL], container: ModelContainer, replacingExisting: Bool,
+                               generation: UInt) async {
         var summary = ImportSummary()
         var changedFiles: Set<String> = []
+        lastImportedNames = []
         importProgress = 0
-        importReport = "Importing \(urls.count) file(s)…"
+        importReport = nil
+        var processed = 0
+        var lastUpdate = ContinuousClock.now
         let writer = ModelContext(container)
         writer.autosaveEnabled = false
         do {
-            try FileManager.default.createDirectory(at: musicDirectory, withIntermediateDirectories: true)
+            try await Self.prepareDirectory(musicDirectory)
             var byName = try existingSongsByName(in: writer)
-            for (index, source) in urls.enumerated() {
-                defer { importProgress = Double(index + 1) / Double(urls.count) }
+            var names = Dictionary(grouping: byName.keys) { $0.folding(options: .caseInsensitive, locale: nil) }
+            for source in urls {
+                if lastUpdate.duration(to: .now) >= .milliseconds(100) {
+                    importProgress = Double(processed) / Double(urls.count)
+                    await Task.yield()
+                    lastUpdate = .now
+                }
+                guard generation == importGeneration, !Task.isCancelled else {
+                    summary.cancelled = true
+                    break
+                }
+                defer { if !summary.cancelled { processed += 1 } }
                 let name = source.deletingPathExtension().lastPathComponent
                 guard source.pathExtension.lowercased() == "mp3",
                       let destination = Self.importedURL(named: name, in: musicDirectory) else {
-                    summary.failures.append("\(source.lastPathComponent): Choose an MP3 with a valid filename.")
+                    summary.fail("\(source.lastPathComponent): Choose an MP3 with a valid filename.")
                     continue
                 }
-                if let collision = byName.keys.first(where: { $0 != name && $0.caseInsensitiveCompare(name) == .orderedSame }) {
-                    summary.failures.append("\(name): The filename conflicts with “\(collision)”. Rename the file before importing.")
+                let key = name.folding(options: .caseInsensitive, locale: nil)
+                if let collision = names[key]?.first(where: { $0 != name }) {
+                    summary.fail("\(name): The filename conflicts with “\(collision)”. Rename the file before importing.")
                     continue
                 }
                 let existing = byName[name]
-                if existing?.isImported == true,
-                   FileManager.default.fileExists(atPath: destination.path), !replacingExisting {
-                    summary.skipped += 1
-                    summary.notes.append("\(name): Duplicate skipped; existing audio and tags kept.")
-                    continue
-                }
-                let accessing = source.startAccessingSecurityScopedResource()
-                defer { if accessing { source.stopAccessingSecurityScopedResource() } }
                 let staged = musicDirectory.appendingPathComponent(".import-\(UUID().uuidString).mp3")
                 var backup: URL?
                 var installed = false
                 do {
-                    try await Task.detached(priority: .userInitiated) {
-                        try Self.coordinatedCopy(from: source, to: staged)
-                        let player = try AVAudioPlayer(contentsOf: staged)
-                        guard player.prepareToPlay(), player.duration > 0 else {
-                            throw LibraryFailure("This file is not playable audio.")
-                        }
-                    }.value
-                    let metadata = await Self.readMetadata(at: staged, fallback: name)
-                    backup = try Self.installStagedFile(staged, at: destination)
+                    let skipExisting = existing?.isImported == true && !replacingExisting
+                    guard let metadata = try await Self.stage(source, as: staged, name: name,
+                                                              skipIfPresent: skipExisting ? destination : nil) else {
+                        summary.skipped += 1
+                        continue
+                    }
+                    guard generation == importGeneration, !Task.isCancelled else {
+                        Self.removeFile(staged, notes: &summary.notes)
+                        summary.cancelled = true
+                        break
+                    }
+                    backup = try await Self.installStagedFile(staged, at: destination)
                     installed = true
                     let song = existing ?? makeImportedSong(name: name, title: metadata.title, artist: metadata.artist)
                     if existing == nil { writer.insert(song) }
@@ -674,23 +911,23 @@ class AudioPlayerManager: NSObject, AVAudioPlayerDelegate {
                     song.artist = metadata.artist
                     try saveChanges(writer)
                     byName[name] = song
+                    names[key] = [name]
                     changedFiles.insert(name)
                     if existing == nil { summary.imported += 1 } else { summary.replaced += 1 }
                     if let backup { Self.removeFile(backup, notes: &summary.notes) }
-                    if let warning = metadata.warning { summary.notes.append("\(name): \(warning)") }
+                    if let warning = metadata.warning, !summary.notes.contains(warning) { summary.notes.append(warning) }
                 } catch {
-                    writer.rollback()
-                    var message = "\(name): \(error.localizedDescription) Try importing again."
+                    let message = "\(name): \(error.localizedDescription) Try importing again."
                     if installed {
+                        writer.rollback()
                         do { try Self.restoreFile(at: destination, backup: backup) }
                         catch {
-                            message += " Recovery failed: \(error.localizedDescription). Keep \(backup?.lastPathComponent ?? destination.lastPathComponent) for recovery."
+                            summary.notes.append("Recovery failed: \(error.localizedDescription). Keep \(backup?.lastPathComponent ?? destination.lastPathComponent) for recovery.")
                         }
                     }
                     Self.removeFile(staged, notes: &summary.notes)
-                    summary.failures.append(message)
-                    // A rollback invalidates this context's previous object snapshots.
-                    byName = try existingSongsByName(in: writer)
+                    summary.fail(message, recovery: (error as? LibraryFailure)?.recovery == true)
+                    if installed { byName = try existingSongsByName(in: writer) }
                 }
             }
             if summary.imported + summary.replaced > 0 {
@@ -705,12 +942,10 @@ class AudioPlayerManager: NSObject, AVAudioPlayerDelegate {
                             reloadCurrentSong: reloadCurrentSong)
             }
         } catch {
-            summary.failures.append("Library could not be read or updated: \(error.localizedDescription). Import stopped; review the item results and reopen LittleRoute before retrying.")
+            summary.fail("Library could not be read or updated: \(error.localizedDescription). Import stopped; reopen LittleRoute before retrying.", recovery: true)
         }
-        if summary.skipped > 0 {
-            summary.notes.append("Existing imported files and tags were kept. Use Replace Matching Imports in My Music to replace their audio.")
-        }
-        importProgress = 1
+        lastImportedNames = changedFiles
+        importProgress = summary.cancelled ? Double(processed) / Double(urls.count) : 1
         importReport = summary.text
     }
 
@@ -727,6 +962,23 @@ class AudioPlayerManager: NSObject, AVAudioPlayerDelegate {
     private func existingSongsByName(in context: ModelContext) throws -> [String: Song] {
         let songs = try context.fetch(FetchDescriptor<Song>())
         return Dictionary(songs.map { ($0.songName, $0) }, uniquingKeysWith: { first, _ in first })
+    }
+
+    nonisolated private static func prepareDirectory(_ directory: URL) async throws {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    }
+
+    nonisolated private static func stage(_ source: URL, as staged: URL, name: String, skipIfPresent: URL?) async throws
+        -> (title: String, artist: String, warning: String?)? {
+        if let skipIfPresent, FileManager.default.fileExists(atPath: skipIfPresent.path) { return nil }
+        let accessing = source.startAccessingSecurityScopedResource()
+        defer { if accessing { source.stopAccessingSecurityScopedResource() } }
+        try coordinatedCopy(from: source, to: staged)
+        let player = try AVAudioPlayer(contentsOf: staged)
+        guard player.prepareToPlay(), player.duration > 0 else {
+            throw LibraryFailure("This file is not playable audio.")
+        }
+        return await readMetadata(at: staged, fallback: name)
     }
 
     nonisolated private static func readMetadata(at url: URL, fallback: String) async
@@ -756,7 +1008,7 @@ class AudioPlayerManager: NSObject, AVAudioPlayerDelegate {
         if let copyError { throw copyError }
     }
 
-    nonisolated private static func installStagedFile(_ staged: URL, at destination: URL) throws -> URL? {
+    nonisolated private static func installStagedFile(_ staged: URL, at destination: URL) async throws -> URL? {
         let files = FileManager.default
         guard files.fileExists(atPath: destination.path) else {
             try files.moveItem(at: staged, to: destination)
@@ -772,7 +1024,7 @@ class AudioPlayerManager: NSObject, AVAudioPlayerDelegate {
             if files.fileExists(atPath: backup.path) {
                 do { try restoreFile(at: destination, backup: backup) }
                 catch {
-                    throw LibraryFailure("Replacement failed: \(replacementError.localizedDescription). Recovery failed: \(error.localizedDescription). Keep \(backup.lastPathComponent) for recovery.")
+                    throw LibraryFailure("Replacement failed: \(replacementError.localizedDescription). Recovery failed: \(error.localizedDescription). Keep \(backup.lastPathComponent) for recovery.", recovery: true)
                 }
             }
             throw replacementError
@@ -822,6 +1074,7 @@ class AudioPlayerManager: NSObject, AVAudioPlayerDelegate {
                 recovery = staged
             }
             let restoresBundle = Self.bundledURL(named: stored.songName) != nil
+            let deletedID = stored.listeningID
             if restoresBundle {
                 stored.isImported = false
                 stored.title = stored.songName
@@ -830,6 +1083,7 @@ class AudioPlayerManager: NSObject, AVAudioPlayerDelegate {
                 writer.delete(stored)
             }
             try saveChanges(writer)
+            history.forget(deletedID)
             var notes: [String] = []
             if let recovery { Self.removeFile(recovery, notes: &notes) }
             importReport = ([restoresBundle ? "Imported copy removed; the bundled song and its tags were kept." : "Song deleted. Import the original file to add it again."] + notes).joined(separator: "\n")
@@ -868,6 +1122,10 @@ class AudioPlayerManager: NSObject, AVAudioPlayerDelegate {
 
 private struct LibraryFailure: LocalizedError {
     let message: String
-    init(_ message: String) { self.message = message }
+    let recovery: Bool
+    init(_ message: String, recovery: Bool = false) {
+        self.message = message
+        self.recovery = recovery
+    }
     var errorDescription: String? { message }
 }

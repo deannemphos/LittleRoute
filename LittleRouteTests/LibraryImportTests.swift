@@ -314,6 +314,47 @@ struct LibraryImportTests {
         #expect(manager.importReport?.contains("Rename the file") == true)
     }
 
+    @Test func batchIndexesNewNamesAndKeepsReportsShort() async throws {
+        let fixture = try ImportFixture()
+        let manager = fixture.manager()
+        defer { fixture.cleanup(manager) }
+        let source = try fixture.source("track.mp3")
+        let collision = fixture.sources.appendingPathComponent("TRACK.mp3")
+        let urls = Array(repeating: source, count: 51) + Array(repeating: collision, count: 20)
+        await manager.importSongs(from: urls, modelContext: fixture.context)
+        let report = try #require(manager.importReport)
+        #expect(report.contains("50 duplicates skipped"))
+        #expect(report.contains("20 failed"))
+        #expect(report.contains("Rename the file"))
+        #expect(report.split(separator: "\n").count <= 7)
+        #expect(try fixture.storedSongs().map(\.songName) == ["track"])
+        #expect(manager.lastImportedNames == ["track"])
+    }
+
+    @Test func cancellationFinishesCurrentCommitAndAllowsRetry() async throws {
+        let fixture = try ImportFixture()
+        var cancel: (() -> Void)?
+        let manager = fixture.manager(beforeSave: { cancel?() })
+        defer { fixture.cleanup(manager) }
+        let first = try fixture.source("first.mp3")
+        let next = try fixture.source("next.mp3")
+        cancel = { manager.cancelImport() }
+        await manager.importSongs(from: [first, next], modelContext: fixture.context)
+        cancel = nil
+        #expect(!manager.isImporting)
+        #expect(manager.importProgress == 0.5)
+        #expect(manager.importReport?.contains("cancelled") == true)
+        #expect(manager.lastImportedNames == ["first"])
+        #expect(manager.songQueue.map(\.songName) == ["first"])
+        #expect(try fixture.storedSongs().map(\.songName) == ["first"])
+        #expect(try FileManager.default.contentsOfDirectory(atPath: fixture.music.path) == ["first.mp3"])
+
+        await manager.importSongs(from: [next], modelContext: fixture.context)
+        #expect(manager.lastImportedNames == ["next"])
+        #expect(manager.importProgress == 1)
+        #expect(try fixture.storedSongs().count == 2)
+    }
+
     @Test func successfulDeleteRemovesOnlySelectedImportedSongAndRefreshesFullQueue() throws {
         let fixture = try ImportFixture()
         let manager = fixture.manager()

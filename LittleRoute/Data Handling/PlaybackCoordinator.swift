@@ -1,41 +1,111 @@
 import Foundation
+import CoreLocation
 import SwiftData
 import Observation
 import os
 
-@MainActor
-@Observable
-final class PlaybackCoordinator {
-    @ObservationIgnored private let detector: ContextDetector
-    @ObservationIgnored private let audio: AudioPlayerManager
-    @ObservationIgnored private let modelContext: ModelContext
-    @ObservationIgnored private let storeHealth: ModelStoreHealth
-    @ObservationIgnored private var started = false
+struct AdaptationPolicy: Equatable {
+    enum Mode { case off, foreground, backgroundCapable }
 
-    init(detector: ContextDetector, audio: AudioPlayerManager,
+    var enabled = false
+    var backgroundEnabled = false
+    var locked = false
+    var inBackground = false
+    var authorization: CLAuthorizationStatus?
+    var precise = false
+    var lowEnergy = false
+    var idle = false
+    var hasMusic = true
+    var dwell: TimeInterval = 30
+    var transition: MusicTransition = .fade
+
+    func mode(playing: Bool) -> Mode {
+        guard enabled, hasMusic, !locked, precise, playing || !idle,
+              authorization == .authorizedWhenInUse || authorization == .authorizedAlways else { return .off }
+        if backgroundEnabled, authorization == .authorizedAlways, playing { return .backgroundCapable }
+        return inBackground ? .off : .foreground
+    }
+}
+
+enum MusicTransition: String, CaseIterable {
+    case immediate = "Immediate"
+    case fade = "Fade"
+    case finish = "Finish Current Song"
+}
+
+@MainActor
+final class PlaybackCoordinator {
+    private let detector: ContextDetector
+    private let audio: AudioPlayerManager
+    private let location: LocationHandler?
+    private let modelContext: ModelContext
+    private let storeHealth: ModelStoreHealth
+    private var policy = AdaptationPolicy()
+    private var started = false
+    private var adapting = false
+    private var needsConfirmedQueue = true
+
+    init(detector: ContextDetector, audio: AudioPlayerManager, location: LocationHandler? = nil,
          modelContext: ModelContext, storeHealth: ModelStoreHealth) {
         self.detector = detector
         self.audio = audio
+        self.location = location
         self.modelContext = modelContext
         self.storeHealth = storeHealth
     }
 
-    func start() {
-        guard !started else { return }
-        started = true
-        detector.onContextChange = { [weak self] context in self?.apply(context) }
-        detector.start()
+    func update(_ policy: AdaptationPolicy) {
+        self.policy = policy
         guard !storeHealth.isDegraded else { return }
+        detector.setDwell(policy.dwell)
+        if !policy.enabled || policy.locked { needsConfirmedQueue = true }
+        if started {
+            reconcile()
+            return
+        }
+        observeChanges()
+        started = true
         do {
-            var songs = try orderedSongs(in: modelContext)
+            var songs = try modelContext.fetch(FetchDescriptor<Song>())
             if songs.isEmpty { songs = audio.loadSongsFromBundle(modelContext: modelContext) }
-            audio.currentContext = detector.confirmedContext
             audio.reloadQueue(newContext: detector.confirmedContext, shuffle: audio.isShuffled, songs: songs)
-            audio.startPlaybackIfNothingElseIsPlaying()
         } catch {
             audio.reportPlaybackError("Your music library could not be read. Please reopen LittleRoute to retry.")
             Log.library.error("Playback bootstrap could not read the library")
         }
+    }
+
+    private func observeChanges() {
+        withObservationTracking {
+            _ = audio.isPaused
+            _ = settled
+        } onChange: { [weak self] in
+            Task { @MainActor in self?.observeChanges() }
+        }
+        reconcile()
+    }
+
+    private var settled: Bool {
+        detector.candidateContext == nil && detector.bufferedContext == nil &&
+            detector.geographicContext == detector.confirmedContext && detector.searchError == nil
+    }
+
+    private func reconcile() {
+        let mode = policy.mode(playing: !audio.isPaused)
+        let shouldAdapt = mode != .off
+        if adapting != shouldAdapt {
+            adapting = shouldAdapt
+            if adapting {
+                detector.onContextChange = { [weak self] context in self?.apply(context) }
+                detector.start()
+                if started, needsConfirmedQueue { apply(detector.confirmedContext) }
+                needsConfirmedQueue = false
+            } else {
+                detector.onContextChange = nil
+                detector.stop()
+            }
+        }
+        location?.configure(mode, settled: settled, lowEnergy: policy.lowEnergy)
     }
 
     private func apply(_ context: MusicContext) {
@@ -43,19 +113,14 @@ final class PlaybackCoordinator {
         do {
             let library = ModelContext(modelContext.container)
             try withExtendedLifetime(library) {
-                let songs = try orderedSongs(in: library)
-                audio.switchContext(to: context, songs: songs)
+                let songs = try library.fetch(FetchDescriptor<Song>())
+                audio.switchContext(to: context, songs: songs,
+                                    fadeDuration: policy.transition == .fade ? 1.5 : 0,
+                                    finishCurrent: policy.transition == .finish)
             }
         } catch {
             audio.reportPlaybackError("The new context's music could not be loaded. Keeping the current music.")
             Log.library.error("Context transition could not read the library")
-        }
-    }
-
-    private func orderedSongs(in context: ModelContext) throws -> [Song] {
-        try context.fetch(FetchDescriptor<Song>()).sorted {
-            if $0.title == $1.title { return $0.songName < $1.songName }
-            return $0.title.localizedStandardCompare($1.title) == .orderedAscending
         }
     }
 

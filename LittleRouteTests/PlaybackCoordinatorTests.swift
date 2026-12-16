@@ -18,6 +18,8 @@ struct PlaybackCoordinatorTests {
     private final class Provider: POIProviding {
         var currentLocation: CLLocation?
         var onLocationUpdate: ((CLLocation) -> Void)?
+        var cancellations = 0
+        func cancelSearch() { cancellations += 1 }
         func getPointsOfInterest(radius: CLLocationDistance, filter: [MKPointOfInterestCategory]?,
                                  completion: @escaping @MainActor (Result<[MKMapItem], Error>) -> Void) {
             completion(.success([]))
@@ -33,7 +35,7 @@ struct PlaybackCoordinatorTests {
         let detector = ContextDetector(poiProvider: provider, minimumResidenceDuration: 0, store: Store(), weatherProvider: nil)
         let coordinator = PlaybackCoordinator(detector: detector, audio: audio,
                                               modelContext: container.mainContext, storeHealth: .onDisk)
-        coordinator.start()
+        coordinator.update(AdaptationPolicy(enabled: true, authorization: .authorizedWhenInUse, precise: true))
         let editContext = ModelContext(container)
         editContext.insert(Song(title: "Newly Imported", songName: "fresh-song", artist: "Test",
                                 locations: ["park"], populationMin: 0, populationMax: 1))
@@ -60,10 +62,73 @@ struct PlaybackCoordinatorTests {
         let audio = AudioPlayerManager(managesSystemAudio: false)
         let coordinator = PlaybackCoordinator(detector: detector, audio: audio,
                                               modelContext: container.mainContext, storeHealth: .inMemory(reason: "fixture"))
-        coordinator.start()
+        coordinator.update(AdaptationPolicy(enabled: true, authorization: .authorizedAlways, precise: true))
+        #expect(provider.onLocationUpdate == nil)
         #expect(try container.mainContext.fetchCount(FetchDescriptor<Song>()) == 0)
         #expect(audio.songQueue.isEmpty)
         #expect(audio.isPaused)
         detector.stop()
+    }
+
+    @Test func backgroundRequiresExplicitOptInAlwaysAndPlayback() {
+        var policy = AdaptationPolicy(enabled: true, authorization: .authorizedWhenInUse, precise: true)
+        #expect(policy.mode(playing: false) == .foreground)
+        policy.hasMusic = false
+        #expect(policy.mode(playing: true) == .off)
+        policy.hasMusic = true
+        policy.idle = true
+        #expect(policy.mode(playing: false) == .off)
+        #expect(policy.mode(playing: true) == .foreground)
+        policy.idle = false
+        policy.inBackground = true
+        #expect(policy.mode(playing: true) == .off)
+        policy.backgroundEnabled = true
+        #expect(policy.mode(playing: true) == .off)
+        policy.authorization = .authorizedAlways
+        #expect(policy.mode(playing: true) == .backgroundCapable)
+        #expect(policy.mode(playing: false) == .off)
+        policy.backgroundEnabled = false
+        #expect(policy.mode(playing: true) == .off)
+        policy.inBackground = false
+        policy.precise = false
+        #expect(policy.mode(playing: true) == .off)
+        policy.precise = true
+        policy.authorization = .denied
+        #expect(policy.mode(playing: true) == .off)
+    }
+
+    @Test func unlockRestoresConfirmedQueueWithoutAnotherTransition() throws {
+        let schema = Schema(versionedSchema: SongSchemaV5.self)
+        let container = try ModelContainer(for: schema,
+            configurations: [ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)])
+        let audio = AudioPlayerManager(managesSystemAudio: false)
+        let provider = Provider()
+        let detector = ContextDetector(poiProvider: provider, initialContext: .park, store: Store(), weatherProvider: nil)
+        let coordinator = PlaybackCoordinator(detector: detector, audio: audio,
+                                              modelContext: container.mainContext, storeHealth: .onDisk)
+        var policy = AdaptationPolicy(authorization: .authorizedWhenInUse, precise: true)
+        coordinator.update(policy)
+        #expect(audio.isPaused)
+        #expect(provider.onLocationUpdate == nil)
+        policy.enabled = true
+        coordinator.update(policy)
+        #expect(provider.onLocationUpdate != nil)
+        policy.locked = true
+        coordinator.update(policy)
+        #expect(provider.onLocationUpdate == nil)
+        #expect(provider.cancellations == 1)
+        let writer = ModelContext(container)
+        writer.insert(Song(title: "Added", songName: "new-park", artist: "Test",
+                           locations: ["park"], populationMin: 0, populationMax: 1))
+        try writer.save()
+        policy.locked = false
+        coordinator.update(policy)
+        #expect(detector.confirmedContext == .park)
+        #expect(audio.songQueue.contains { $0.songName == "new-park" })
+        #expect(audio.isPaused)
+        policy.enabled = false
+        coordinator.update(policy)
+        #expect(provider.onLocationUpdate == nil)
+        #expect(audio.songQueue.contains { $0.songName == "new-park" })
     }
 }

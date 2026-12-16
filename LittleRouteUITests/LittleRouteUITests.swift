@@ -31,6 +31,22 @@ final class LittleRouteUITests: XCTestCase {
     }
 
     @MainActor
+    func testFirstLaunchExplainsLocationWithoutRequiringIt() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-testing", "-adaptationEnabled", "NO"]
+        app.launch()
+        XCTAssertTrue(app.buttons["firstImport"].waitForExistence(timeout: 10))
+        let details = app.buttons["musicDetails"]
+        if !details.isHittable { app.swipeUp() }
+        details.tap()
+        let enable = app.buttons["Enable Location Adaptation"]
+        XCTAssertTrue(enable.waitForExistence(timeout: 5))
+        XCTAssertFalse(enable.isEnabled)
+        app.buttons["Done"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["firstImport"].isEnabled)
+    }
+
+    @MainActor
     func testQueueHasAccessibleDismissal() {
         let app = XCUIApplication()
         app.launchArguments = ["--ui-testing"]

@@ -33,5 +33,12 @@ enum TransitionChecks {
         precondition(interrupted.candidateSince == origin.addingTimeInterval(45))
         precondition(!interrupted.observe("all", confirmed: "all", at: origin.addingTimeInterval(50)))
         precondition(interrupted.candidate == nil)
+        var adjusted = ContextTransitionState()
+        precondition(!adjusted.observe("park", confirmed: "all", at: origin))
+        adjusted.setDwell(15)
+        precondition(adjusted.candidate == nil)
+        precondition(!adjusted.observe("park", confirmed: "all", at: origin.addingTimeInterval(5)))
+        precondition(!adjusted.observe("park", confirmed: "all", at: origin.addingTimeInterval(15)))
+        precondition(adjusted.observe("park", confirmed: "all", at: origin.addingTimeInterval(20)))
     }
 }

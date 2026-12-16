@@ -1,7 +1,7 @@
 import Foundation
 import MapKit
 
-struct ZoneProjection: Sendable {
+struct ZoneProjection: Equatable, Sendable {
     let latitude: Double
     let longitude: Double
     private static let metersPerDegree = 6_371_000.0 * Double.pi / 180
@@ -33,7 +33,8 @@ struct ContextZoneSnapshot {
 
     let geometry: ContextZoneGeometry
     let projection: ZoneProjection
-    let generatedAt: Date
+    var generatedAt: Date
+    let knownOnly: Bool
     let regions: [MapRegion]
 
     // knownOnly leaves unclaimed ground undrawn: without a search it is unknown, not Traveling.
@@ -41,6 +42,7 @@ struct ContextZoneSnapshot {
         self.geometry = geometry
         self.projection = projection
         self.generatedAt = generatedAt
+        self.knownOnly = knownOnly
         self.regions = geometry.regions.compactMap { region in
             guard let context = MusicContext(storageKey: region.context),
                   !(knownOnly && region.context == ContextZoneGeometry.fallback) else { return nil }
@@ -57,5 +59,12 @@ struct ContextZoneSnapshot {
 
     func point(for location: CLLocation) -> ContextZoneGeometry.Point {
         projection.point(latitude: location.coordinate.latitude, longitude: location.coordinate.longitude)
+    }
+
+    func covers(_ location: CLLocation, margin: Double = 0) -> Bool {
+        let point = point(for: location)
+        let bounds = geometry.bounds
+        return min(point.x - bounds.minX, bounds.maxX - point.x,
+                   point.y - bounds.minY, bounds.maxY - point.y) >= margin
     }
 }

@@ -18,7 +18,7 @@ extension UserDefaults: KeyValueStoring {}
 final class ContextDetector {
     let minimumSearchInterval: TimeInterval
     let minimumSearchDisplacement: CLLocationDistance
-    let dwellDuration: TimeInterval
+    var dwellDuration: TimeInterval { transition.dwell }
     let searchRadius: CLLocationDistance
     let debtAccumulationDuration: TimeInterval
     let switchBufferDuration: TimeInterval
@@ -27,6 +27,7 @@ final class ContextDetector {
     nonisolated static let debtAccumulationDefaultsKey = "contextDebtAccumulationDuration"
     nonisolated static let defaultMaximumRestoreAge: TimeInterval = 6 * 60 * 60
     nonisolated static let stateDefaultsKey = "contextDetectorState"
+    nonisolated static let varietyDefaultsKey = "contextVarietyEnabled"
     nonisolated static let persistedStateVersion = 2
     nonisolated static let customPlacesDefaultsKey = "customPlaces"
     // Weather and travel are modifiers, All is a tag, and the zone geometry
@@ -60,7 +61,7 @@ final class ContextDetector {
     var candidateSince: Date? { transition.candidateSince }
     var canSwitchNow: Bool {
         candidateContext != nil && poiProvider?.currentLocation.map(isUsable) == true &&
-            (snapshot.map { now().timeIntervalSince($0.generatedAt) <= cacheLifetime } == true || highSpeed)
+            (snapshot.map { now().timeIntervalSince($0.generatedAt) < cacheLifetime } == true || highSpeed)
     }
 
     @ObservationIgnored var now: () -> Date = Date.init
@@ -77,6 +78,11 @@ final class ContextDetector {
     @ObservationIgnored private var lastProcessedFix: Date?
     @ObservationIgnored private var lastSpeedLocation: CLLocation?
     @ObservationIgnored private var lastDebtTick: Date?
+    @ObservationIgnored private var lastSavedAt: Date?
+    @ObservationIgnored private var debtChanged = false
+    @ObservationIgnored private var weatherLocation: CLLocation?
+    @ObservationIgnored private var weatherRequestedAt: Date?
+    @ObservationIgnored private var weatherGeneration = 0
     @ObservationIgnored private var projection: ZoneProjection?
     @ObservationIgnored private var requestGeneration = 0
     @ObservationIgnored private var geometryGeneration = 0
@@ -89,9 +95,8 @@ final class ContextDetector {
     @ObservationIgnored private var geometryTask: Task<Void, Never>?
     @ObservationIgnored private var cache: [CachedRegion] = []
     @ObservationIgnored private var publishedSources: [GeometrySource] = []
-    // The published geometry holds only custom places because searches are
-    // failing. Their ground is known; everything else is unknown, not Traveling.
-    @ObservationIgnored private var customOnlyGeometry = false
+    @ObservationIgnored private var publishedBounds: ContextZoneGeometry.Bounds?
+    private var customOnlyGeometry: Bool { snapshot?.knownOnly == true }
 
     private struct GeometrySource: Equatable {
         let id: String
@@ -109,7 +114,7 @@ final class ContextDetector {
 
     init(poiProvider: any POIProviding, initialContext: MusicContext = .all,
          minimumSearchInterval: TimeInterval = 10,
-         minimumSearchDisplacement: CLLocationDistance = 50,
+         minimumSearchDisplacement: CLLocationDistance = 250,
          dwellDuration: TimeInterval = 30,
          searchRadius: CLLocationDistance = ContextClassifier.searchRadius + 450,
          debtAccumulationDuration: TimeInterval? = nil,
@@ -125,14 +130,14 @@ final class ContextDetector {
         self.confirmedContext = initialContext
         self.minimumSearchInterval = minimumSearchInterval
         self.minimumSearchDisplacement = minimumSearchDisplacement
-        self.dwellDuration = dwellDuration
         self.searchRadius = searchRadius
         let storedDuration = store.double(forKey: Self.debtAccumulationDefaultsKey)
         let duration = debtAccumulationDuration ?? (storedDuration > 0 ? storedDuration : Self.defaultDebtAccumulationDuration)
         self.debtAccumulationDuration = duration > 0 ? duration : Self.defaultDebtAccumulationDuration
         self.switchBufferDuration = switchBufferDuration
         self.maximumRestoreAge = maximumRestoreAge
-        self.varietyEnabled = varietyEnabled
+        self.varietyEnabled = store.data(forKey: Self.varietyDefaultsKey)
+            .flatMap { try? JSONDecoder().decode(Bool.self, from: $0) } ?? varietyEnabled
         self.store = store
         self.weatherProvider = weatherProvider
         transition = ContextTransitionState(dwell: dwellDuration, residence: minimumResidenceDuration,
@@ -146,6 +151,13 @@ final class ContextDetector {
 
     func addCustomPlace(_ place: CustomPlace) {
         customPlaces.append(place)
+        customPlacesChanged()
+    }
+
+    func updateCustomPlace(_ place: CustomPlace) {
+        guard place.isValid, let index = customPlaces.firstIndex(where: { $0.id == place.id }),
+              customPlaces[index] != place else { return }
+        customPlaces[index] = place
         customPlacesChanged()
     }
 
@@ -168,7 +180,7 @@ final class ContextDetector {
         if let location = lastSearchLocation, let searchedAt = lastSearchSucceeded,
            now().timeIntervalSince(searchedAt) < cacheLifetime {
             rebuildGeometry(around: location, searchedAt: searchedAt)
-        } else if customOnlyGeometry, let location = lastValidLocation {
+        } else if customOnlyGeometry || searchFailures > 0, let location = lastValidLocation {
             rebuildGeometry(around: location, searchedAt: now(), customOnly: true)
         }
     }
@@ -185,6 +197,7 @@ final class ContextDetector {
     }
 
     func stop() {
+        if debtChanged { persistState() }
         running = false
         requestGeneration += 1
         geometryGeneration += 1
@@ -192,14 +205,46 @@ final class ContextDetector {
         poiProvider?.cancelSearch()
         geometryWorker?.cancel()
         geometryTask?.cancel()
+        geometryWorker = nil
+        geometryTask = nil
+        weatherGeneration += 1
+        weatherProvider?.cancel()
+        weatherLocation = nil
+        weatherRequestedAt = nil
+        latestWeather = nil
+        weatherStatus = nil
+        lastValidLocation = nil
+        lastProcessedFix = nil
+        lastSpeedLocation = nil
+        highSpeed = false
+        lastSearchStarted = nil
+        lastSearchSucceeded = nil
+        lastSearchLocation = nil
+        nextSearchAttempt = .distantPast
+        searchFailures = 0
+        searchError = nil
+        geographicContext = nil
+        boundaryDistance = nil
+        contextScores = [:]
+        snapshot = nil
+        zones = []
+        cache = []
+        projection = nil
+        publishedSources = []
+        publishedBounds = nil
         isSearching = false
         pendingRefresh = false
         transition.resetCandidate()
     }
 
+    func setDwell(_ seconds: TimeInterval) {
+        transition.setDwell(seconds)
+    }
+
     func setVarietyEnabled(_ enabled: Bool) {
         guard varietyEnabled != enabled else { return }
         varietyEnabled = enabled
+        saveVariety()
         debts = [:]
         lastDebtTick = nil
         clearBuffer()
@@ -210,6 +255,7 @@ final class ContextDetector {
 
     /// Refresh data, not playback. All search starts share the same rate limit.
     func refreshNow() {
+        guard running else { return }
         pendingRefresh = true
         status = "Refresh queued; keeping the current music."
         evaluate()
@@ -248,8 +294,11 @@ final class ContextDetector {
         apply(location)
         let clock = now()
         let moved = lastSearchLocation.map { location.distance(from: $0) >= minimumSearchDisplacement } ?? true
-        let expired = lastSearchSucceeded.map { clock.timeIntervalSince($0) >= cacheLifetime } ?? true
-        guard pendingRefresh || moved || expired else { return }
+        let covered = snapshot.map {
+            !$0.knownOnly && clock.timeIntervalSince($0.generatedAt) < cacheLifetime &&
+            $0.covers(location, margin: min(50, ($0.geometry.bounds.maxX - $0.geometry.bounds.minX) / 4))
+        } ?? false
+        guard pendingRefresh || moved || !covered else { return }
         guard !isSearching, clock >= nextSearchAttempt,
               lastSearchStarted.map({ clock.timeIntervalSince($0) >= minimumSearchInterval }) ?? true else { return }
         isSearching = true
@@ -282,9 +331,13 @@ final class ContextDetector {
                 Log.context.error("Nearby zone search failed; retaining the previous snapshot")
                 // Custom places are stored on the device, so they need no search.
                 // Only stand in for a missing or expired snapshot, never a fresh one.
-                let usable = self.snapshot.map { self.now().timeIntervalSince($0.generatedAt) <= self.cacheLifetime } ?? false
+                let current = self.lastValidLocation ?? location
+                let usable = self.snapshot.map {
+                    self.now().timeIntervalSince($0.generatedAt) < self.cacheLifetime && $0.covers(current)
+                } ?? false
                 if !self.customPlaces.isEmpty, self.customOnlyGeometry || !usable {
-                    self.rebuildGeometry(around: location, searchedAt: self.now(), customOnly: true)
+                    self.lastSearchSucceeded = nil
+                    self.rebuildGeometry(around: current, searchedAt: self.now(), customOnly: true)
                 }
             }
         }
@@ -352,6 +405,13 @@ final class ContextDetector {
         let generation = geometryGeneration
         geometryWorker?.cancel()
         geometryTask?.cancel()
+        if let snapshot, snapshot.projection == projection, publishedBounds == bounds,
+           snapshot.knownOnly == customOnly, publishedSources == sources {
+            self.snapshot?.generatedAt = searchedAt
+            zones = nearby
+            if let current = lastValidLocation, isUsable(current) { apply(current) }
+            return
+        }
         let interval = Log.zoneGeometry.beginInterval("Build Zones", id: Log.zoneGeometry.makeSignpostID())
         let worker = Task.detached(priority: .utility) { try ContextZoneGeometry.build(sites: sites, bounds: bounds) }
         geometryWorker = worker
@@ -368,7 +428,7 @@ final class ContextDetector {
                                                    knownOnly: customOnly)
                 self.snapshot = snapshot
                 self.zones = nearby
-                self.customOnlyGeometry = customOnly
+                self.publishedBounds = bounds
                 if let current = self.lastValidLocation, self.isUsable(current) {
                     if self.publishedSources != sources || previous != geometry.context(at: snapshot.point(for: current)) {
                         self.transition.resetCandidate()
@@ -387,6 +447,32 @@ final class ContextDetector {
         }
     }
 
+    private func updateWeather(at location: CLLocation) {
+        guard let weatherProvider else { return }
+        if highSpeed && weatherRequestedAt == nil { return }
+        let clock = now()
+        if let weatherLocation, let weatherRequestedAt,
+           clock.timeIntervalSince(weatherRequestedAt) < cacheLifetime,
+           location.distance(from: weatherLocation) < 2_000 { return }
+        weatherGeneration += 1
+        let generation = weatherGeneration
+        latestWeather = nil
+        weatherRequestedAt = nil
+        guard !highSpeed else {
+            weatherProvider.cancel()
+            return
+        }
+        weatherLocation = location
+        weatherRequestedAt = clock
+        weatherProvider.currentCondition(at: location) { [weak self] condition in
+            guard let self, self.running, generation == self.weatherGeneration,
+                  self.now().timeIntervalSince(clock) < self.cacheLifetime else { return }
+            self.latestWeather = condition
+            if condition == nil { self.weatherRequestedAt = nil }
+            self.weatherStatus = condition == nil ? "Weather unavailable; using location." : nil
+        }
+    }
+
     private func apply(_ location: CLLocation) {
         guard lastProcessedFix.map({ location.timestamp > $0 }) ?? true else { return }
         let speed: Double?
@@ -402,17 +488,10 @@ final class ContextDetector {
         if let speed { highSpeed = speed > (highSpeed ? 30 * 0.44704 : ContextClassifier.travelingSpeedThreshold) }
         else { highSpeed = false }
 
-        if !highSpeed {
-            weatherProvider?.currentCondition(at: location) { [weak self] condition in
-                guard let self, self.running, let current = self.lastValidLocation,
-                      current.distance(from: location) < 2_000 else { return }
-                self.latestWeather = condition
-                self.weatherStatus = condition == nil ? "Weather unavailable; using location." : nil
-            }
-        }
+        updateWeather(at: location)
         var baseScores: [MusicContext: Double] = [:]
         var geographic: MusicContext?
-        if let snapshot, now().timeIntervalSince(snapshot.generatedAt) <= cacheLifetime {
+        if let snapshot, now().timeIntervalSince(snapshot.generatedAt) < cacheLifetime {
             let point = snapshot.point(for: location)
             if let scores = snapshot.geometry.scores(at: point) {
                 baseScores = Dictionary(uniqueKeysWithValues: scores.compactMap { key, value in
@@ -457,9 +536,11 @@ final class ContextDetector {
 
     func process(observation: MusicContext?, observationIgnoringDebt: MusicContext? = nil,
                  evidenceAt: Date? = nil, eligible: Bool = true) {
-        defer { persistState() }
         let observed = observation ?? .traveling
-        if let expiry = bufferExpiry, now() >= expiry { clearBuffer() }
+        if let expiry = bufferExpiry, now() >= expiry {
+            clearBuffer()
+            persistState()
+        }
         if observed == bufferedContext {
             transition.resetCandidate()
             status = "Keeping \(confirmedContext.displayName) briefly."
@@ -492,7 +573,7 @@ final class ContextDetector {
 
     func tickDebt(isMoving: Bool) {
         let clock = now()
-        defer { lastDebtTick = clock; persistState() }
+        defer { lastDebtTick = clock }
         guard varietyEnabled else {
             if !debts.isEmpty { debts = [:] }
             return
@@ -506,8 +587,17 @@ final class ContextDetector {
             let balance = (balances[context] ?? 0) + (isMoving && context == confirmedContext ? delta : -delta)
             balances[context] = min(ContextClassifier.maxDebt, max(0, balance))
         }
-        debts = balances.filter { $0.value > 0 }
-        if let bufferedContext, debts[bufferedContext] == nil { clearBuffer() }
+        balances = balances.filter { $0.value > 0 }
+        if debts != balances {
+            debts = balances
+            debtChanged = true
+        }
+        if let bufferedContext, debts[bufferedContext] == nil {
+            clearBuffer()
+            persistState()
+        } else if debtChanged, lastSavedAt.map({ clock.timeIntervalSince($0) >= 60 }) ?? true {
+            persistState()
+        }
     }
 
     func debt(for context: MusicContext) -> Double { debts[context] ?? 0 }
@@ -528,13 +618,19 @@ final class ContextDetector {
         let lastConfirmedAt: Date?
     }
 
+    private func saveVariety() {
+        store.set(try? JSONEncoder().encode(varietyEnabled), forKey: Self.varietyDefaultsKey)
+    }
+
     private func persistState() {
         let state = PersistedState(version: Self.persistedStateVersion, confirmedContext: confirmedContext.storageKey,
                                    debts: Dictionary(uniqueKeysWithValues: debts.map { ($0.key.storageKey, $0.value) }),
                                    bufferedContext: bufferedContext?.storageKey, bufferExpiry: bufferExpiry, savedAt: now(),
-                                   varietyEnabled: varietyEnabled, lastConfirmedAt: transition.lastConfirmedAt)
+                                   varietyEnabled: nil, lastConfirmedAt: transition.lastConfirmedAt)
         do {
             store.set(try JSONEncoder().encode(state), forKey: Self.stateDefaultsKey)
+            lastSavedAt = state.savedAt
+            debtChanged = false
         } catch {
             Log.context.error("Context state could not be saved")
         }
@@ -544,13 +640,18 @@ final class ContextDetector {
         guard let data = store.data(forKey: Self.stateDefaultsKey) else { return }
         do {
             let state = try JSONDecoder().decode(PersistedState.self, from: data)
+            if state.version == 2, let enabled = state.varietyEnabled,
+               store.data(forKey: Self.varietyDefaultsKey) == nil {
+                varietyEnabled = enabled
+                saveVariety()
+            }
             let age = now().timeIntervalSince(state.savedAt)
             guard (1...Self.persistedStateVersion).contains(state.version), age >= 0, age <= maximumRestoreAge else {
                 store.removeObject(forKey: Self.stateDefaultsKey)
                 return
             }
             confirmedContext = MusicContext(storageKey: state.confirmedContext) ?? confirmedContext
-            varietyEnabled = state.version >= 2 ? (state.varietyEnabled ?? false) : false
+            lastSavedAt = state.savedAt
             if let confirmedAt = state.lastConfirmedAt, confirmedAt <= now() { transition.confirm(at: confirmedAt) }
             if varietyEnabled {
                 debts = Dictionary(uniqueKeysWithValues: state.debts.compactMap { key, value in

@@ -1,7 +1,7 @@
 import Foundation
 
 struct ContextTransitionState: Sendable {
-    let dwell: TimeInterval
+    private(set) var dwell: TimeInterval
     let residence: TimeInterval
     let maximumGap: TimeInterval
     let minimumSamples: Int
@@ -44,6 +44,12 @@ struct ContextTransitionState: Sendable {
 
     mutating func confirm(at date: Date) {
         lastConfirmedAt = date
+        resetCandidate()
+    }
+
+    mutating func setDwell(_ seconds: TimeInterval) {
+        guard seconds != dwell else { return }
+        dwell = seconds
         resetCandidate()
     }
 
