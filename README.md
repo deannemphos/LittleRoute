@@ -53,7 +53,9 @@ music. Automatic changes require:
 - At least 30 seconds (15 or 60 seconds optionally) and three consistent fixes, with no evidence gap over 15 seconds.
 - At least 90 seconds since the last confirmed music-context change.
 
-Refresh Zones updates nearby data without bypassing these rules. Switch Now is
+While tracking is active, cached zones refresh after ten minutes even when
+stationary. Refresh Zones shares any search already in progress and waits for
+a fresh location if needed, without bypassing these rules. Switch Now is
 separate and requires a fresh, reliable candidate. Opt-in Variety allows
 time-based rotation but retains confirmation. Weather and high-speed travel can
 affect the music without moving geographic polygons; the status distinguishes

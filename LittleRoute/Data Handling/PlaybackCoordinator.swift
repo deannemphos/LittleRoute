@@ -86,7 +86,7 @@ final class PlaybackCoordinator {
     }
 
     private var settled: Bool {
-        detector.candidateContext == nil && detector.bufferedContext == nil &&
+        !detector.pendingRefresh && detector.candidateContext == nil && detector.bufferedContext == nil &&
             detector.geographicContext == detector.confirmedContext && detector.searchError == nil
     }
 

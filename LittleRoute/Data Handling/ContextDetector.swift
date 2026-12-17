@@ -86,7 +86,8 @@ final class ContextDetector {
     @ObservationIgnored private var projection: ZoneProjection?
     @ObservationIgnored private var requestGeneration = 0
     @ObservationIgnored private var geometryGeneration = 0
-    @ObservationIgnored private var pendingRefresh = false
+    private(set) var pendingRefresh = false
+    @ObservationIgnored private var expiryTask: Task<Void, Never>?
     @ObservationIgnored private var nextSearchAttempt = Date.distantPast
     @ObservationIgnored private var searchFailures = 0
     @ObservationIgnored private var highSpeed = false
@@ -199,6 +200,8 @@ final class ContextDetector {
     func stop() {
         if debtChanged { persistState() }
         running = false
+        expiryTask?.cancel()
+        expiryTask = nil
         requestGeneration += 1
         geometryGeneration += 1
         poiProvider?.onLocationUpdate = nil
@@ -255,7 +258,7 @@ final class ContextDetector {
 
     /// Refresh data, not playback. All search starts share the same rate limit.
     func refreshNow() {
-        guard running else { return }
+        guard running, !isSearching, !pendingRefresh else { return }
         pendingRefresh = true
         status = "Refresh queued; keeping the current music."
         evaluate()
@@ -318,6 +321,7 @@ final class ContextDetector {
                 self.lastSearchLocation = location
                 let searchedAt = self.now()
                 self.lastSearchSucceeded = searchedAt
+                self.scheduleExpiry()
                 let discovered = ContextClassifier.evaluate(places: places, userLocation: location).zones
                 self.cache.removeAll { searchedAt.timeIntervalSince($0.fetchedAt) >= self.cacheLifetime ||
                     location.distance(from: $0.location) > 3_000 }
@@ -340,6 +344,17 @@ final class ContextDetector {
                     self.rebuildGeometry(around: current, searchedAt: self.now(), customOnly: true)
                 }
             }
+        }
+    }
+
+    // A settled listener may not cross the distance filter before coverage expires.
+    private func scheduleExpiry() {
+        expiryTask?.cancel()
+        let lifetime = cacheLifetime
+        expiryTask = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(lifetime), tolerance: .seconds(5)) }
+            catch { return }
+            self?.refreshNow()
         }
     }
 
@@ -373,20 +388,20 @@ final class ContextDetector {
                 score: max(0, 1 - distance / place.radius) * ContextClassifier.customSpecificity,
                 isCustom: true)
         }
-        let covered = records.values.filter { zone in
+        let covered = records.values.compactMap { zone -> (zone: ContextClassifier.Zone, distance: Double)? in
             let point = projection.point(latitude: zone.coordinate.latitude, longitude: zone.coordinate.longitude)
-            return abs(point.x - center.x) <= radius + zone.radius &&
-                abs(point.y - center.y) <= radius + zone.radius
+            guard abs(point.x - center.x) <= radius + zone.radius,
+                  abs(point.y - center.y) <= radius + zone.radius else { return nil }
+            let site = CLLocation(latitude: zone.coordinate.latitude, longitude: zone.coordinate.longitude)
+            return (zone, location.distance(from: site))
         }
         // The geometry has a fixed site budget. Custom places always fit; the
         // nearest POIs fill whatever is left so the result is deterministic.
         let ranked = covered.sorted { a, b in
-            if a.isCustom != b.isCustom { return a.isCustom }
-            let da = location.distance(from: CLLocation(latitude: a.coordinate.latitude, longitude: a.coordinate.longitude))
-            let db = location.distance(from: CLLocation(latitude: b.coordinate.latitude, longitude: b.coordinate.longitude))
-            return da != db ? da < db : a.id < b.id
+            if a.zone.isCustom != b.zone.isCustom { return a.zone.isCustom }
+            return a.distance != b.distance ? a.distance < b.distance : a.zone.id < b.zone.id
         }
-        let nearby = ranked.prefix(ContextZoneGeometry.maximumSites).sorted { $0.id < $1.id }
+        let nearby = ranked.prefix(ContextZoneGeometry.maximumSites).map(\.zone).sorted { $0.id < $1.id }
         let sites = nearby.compactMap { zone -> ContextZoneGeometry.Site? in
             // A POI zone's radius is already its profile's effective radius.
             guard let specificity = zone.isCustom ? ContextClassifier.customSpecificity
@@ -431,7 +446,8 @@ final class ContextDetector {
                 self.publishedBounds = bounds
                 if let current = self.lastValidLocation, self.isUsable(current) {
                     if self.publishedSources != sources || previous != geometry.context(at: snapshot.point(for: current)) {
-                        self.transition.resetCandidate()
+                        // Travel evidence comes from speed, not the changing map.
+                        if !self.highSpeed { self.transition.resetCandidate() }
                         self.lastProcessedFix = nil
                     }
                     self.apply(current)
@@ -475,6 +491,7 @@ final class ContextDetector {
 
     private func apply(_ location: CLLocation) {
         guard lastProcessedFix.map({ location.timestamp > $0 }) ?? true else { return }
+        let newSample = lastSpeedLocation?.timestamp != location.timestamp
         let speed: Double?
         if location.speed.isFinite, location.speed >= 0 {
             speed = location.speed
@@ -486,7 +503,7 @@ final class ContextDetector {
         }
         lastSpeedLocation = location
         if let speed { highSpeed = speed > (highSpeed ? 30 * 0.44704 : ContextClassifier.travelingSpeedThreshold) }
-        else { highSpeed = false }
+        else if newSample { highSpeed = false }
 
         updateWeather(at: location)
         var baseScores: [MusicContext: Double] = [:]

@@ -79,7 +79,10 @@ final class LocationHandler: NSObject, @preconcurrency CLLocationManagerDelegate
             Task { @MainActor in
                 guard let self, generation == self.searchGeneration else { return }
                 self.search = nil
-                if let error {
+                if let failure = error as? MKError, failure.code == .placemarkNotFound {
+                    // MapKit also reports an empty POI search as "no results".
+                    completion(.success([]))
+                } else if let error {
                     completion(.failure(error))
                 } else if let response {
                     completion(.success(response.mapItems))
