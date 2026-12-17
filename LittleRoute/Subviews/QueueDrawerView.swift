@@ -28,7 +28,7 @@ struct QueueDrawerView: View {
         reduceMotion ? nil : .spring(response: 0.35, dampingFraction: 0.85)
     }
 
-    @AppStorage(AppTheme.storageKey) private var themeRaw = AppTheme.y2k.rawValue
+    @AppStorage(AppTheme.storageKey) private var themeRaw = AppTheme.defaultTheme.rawValue
     private var theme: AppTheme { AppTheme.current(from: themeRaw) }
 
     // The drawer was a flat 370pt (280 before that), which is wider than an
@@ -123,15 +123,28 @@ struct QueueDrawerView: View {
             setDrawerOpen(!isOpen)
         } label: {
             RoundedRectangle(cornerRadius: 8)
-                .fill(theme == .y2k ? AnyShapeStyle(Y2K.chromeGradient) : AnyShapeStyle(Color(.secondarySystemBackground)))
+                .fill(tabFill)
                 .frame(width: tabWidth, height: tabHeight)
+                .overlay(alignment: .leading) {
+                    if theme == .rally {
+                        Rectangle().fill(Rally.livery(startPoint: .top, endPoint: .bottom))
+                            .frame(width: 4)
+                            .padding(.vertical, 10)
+                            .padding(.leading, 3)
+                    }
+                }
                 .overlay(
                     Image(systemName: "chevron.compact.right")
                         .themedFont(.drawerGlyph, theme: theme)
-                        .foregroundStyle(theme == .y2k ? Y2K.chromeDark : Color.secondary)
+                        .foregroundStyle(tabGlyph)
                         .rotationEffect(.degrees(isOpen ? 180 : 0))
                 )
-                .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(theme == .y2k ? Color.white.opacity(0.7) : Color(.separator), lineWidth: 1))
+                .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(tabRim, lineWidth: theme == .rally ? 2.5 : 1))
+                .background {
+                    if theme == .rally {
+                        RoundedRectangle(cornerRadius: 8).fill(Rally.marigold).offset(x: 2, y: 3)
+                    }
+                }
                 .shadow(color: theme == .y2k ? .black.opacity(0.25) : .clear, radius: 3, x: 2)
                 .frame(width: 44, height: max(44, tabHeight), alignment: .leading)
                 .contentShape(Rectangle())
@@ -150,13 +163,9 @@ struct QueueDrawerView: View {
     private var drawerContent: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
-                Text(theme == .y2k ? "☆ UP NEXT ☆" : "Up Next")
+                Text(headerTitle)
                     .themedFont(.sectionHeader, theme: theme)
-                    .foregroundStyle(
-                        theme == .y2k
-                        ? AnyShapeStyle(LinearGradient(colors: [Y2K.pink, Y2K.purple], startPoint: .leading, endPoint: .trailing))
-                        : AnyShapeStyle(Color.primary)
-                    )
+                    .foregroundStyle(headerStyle)
                     .shadow(color: theme == .y2k ? .white.opacity(0.8) : .clear, radius: 1, y: 1)
                     .accessibilityLabel("Up next")
                     .accessibilityAddTraits(.isHeader)
@@ -194,21 +203,19 @@ struct QueueDrawerView: View {
         .frame(maxHeight: .infinity)
         .background(
             ZStack {
-                if theme == .y2k {
+                switch theme {
+                case .rally:
+                    RallyPaper()
+                case .y2k:
                     Y2K.backgroundGradient.opacity(0.95)
                     LinearGradient(colors: [.white.opacity(0.4), .clear], startPoint: .top, endPoint: .center)
-                } else {
+                case .minimal, .sapphire:
                     Color(.systemBackground)
                 }
             }
             .ignoresSafeArea(edges: .vertical)
         )
-        .overlay(
-            Rectangle()
-                .fill(theme == .y2k ? AnyShapeStyle(Y2K.chromeGradient) : AnyShapeStyle(Color(.separator)))
-                .frame(width: theme == .y2k ? 3 : 1),
-            alignment: .trailing
-        )
+        .overlay(alignment: .trailing) { drawerEdge }
         .accessibilityAddTraits(.isModal)
     }
 
@@ -234,31 +241,124 @@ struct QueueDrawerView: View {
                 }
                 Spacer()
                 if isCurrent {
-                    Image(systemName: "speaker.wave.2.fill")
-                        .foregroundStyle(rowHighlightText)
-                        .accessibilityHidden(true) // said by the row's label instead
+                    Group {
+                        if theme == .rally {
+                            RallyStar().fill(Rally.rosso)
+                                .overlay(RallyStar().stroke(Rally.printInk, lineWidth: 1.5))
+                                .frame(width: 18, height: 18)
+                        } else {
+                            Image(systemName: "speaker.wave.2.fill")
+                                .foregroundStyle(rowHighlightText)
+                        }
+                    }
+                    .accessibilityHidden(true) // said by the row's label instead
                 }
             }
             .padding(10)
             .frame(minHeight: 44)
-            .background(
-                Capsule()
-                    .fill(
-                        isCurrent
-                        ? (theme == .y2k
-                           ? AnyShapeStyle(LinearGradient(colors: [Y2K.pink, Y2K.purple], startPoint: .leading, endPoint: .trailing))
-                           : AnyShapeStyle(Color.primary))
-                        : (theme == .y2k
-                           ? AnyShapeStyle(.white.opacity(0.55))
-                           : AnyShapeStyle(Color(.secondarySystemBackground)))
-                    )
-            )
-            .overlay(Capsule().strokeBorder(theme == .y2k ? Color.white.opacity(0.8) : .clear, lineWidth: 1))
+            .modifier(QueueRowBackground(theme: theme, isCurrent: isCurrent))
         }
         .accessibilityLabel(spokenLabel)
         .accessibilityHint("Plays this song.")
     }
 
-    private var rowText: Color { theme == .y2k ? Y2K.chromeDark : .primary }
-    private var rowHighlightText: Color { theme == .y2k ? .white : Color(.systemBackground) }
+    private var tabFill: AnyShapeStyle {
+        switch theme {
+        case .rally: AnyShapeStyle(Rally.card)
+        case .y2k: AnyShapeStyle(Y2K.chromeGradient)
+        case .minimal, .sapphire: AnyShapeStyle(Color(.secondarySystemBackground))
+        }
+    }
+
+    private var tabGlyph: Color {
+        switch theme {
+        case .rally: Rally.ink
+        case .y2k: Y2K.chromeDark
+        case .minimal, .sapphire: .secondary
+        }
+    }
+
+    private var tabRim: Color {
+        switch theme {
+        case .rally: Rally.ink
+        case .y2k: .white.opacity(0.7)
+        case .minimal, .sapphire: Color(.separator)
+        }
+    }
+
+    private var headerTitle: String {
+        switch theme {
+        case .rally: "★ UP NEXT"
+        case .y2k: "☆ UP NEXT ☆"
+        case .minimal, .sapphire: "Up Next"
+        }
+    }
+
+    private var headerStyle: AnyShapeStyle {
+        switch theme {
+        case .rally: AnyShapeStyle(Rally.accentText)
+        case .y2k: AnyShapeStyle(LinearGradient(colors: [Y2K.pink, Y2K.purple], startPoint: .leading, endPoint: .trailing))
+        case .minimal, .sapphire: AnyShapeStyle(Color.primary)
+        }
+    }
+
+    @ViewBuilder
+    private var drawerEdge: some View {
+        switch theme {
+        case .rally:
+            HStack(spacing: 0) {
+                Rectangle().fill(Rally.livery(startPoint: .top, endPoint: .bottom)).frame(width: 5)
+                Rectangle().fill(Rally.ink).frame(width: 3)
+            }
+            .ignoresSafeArea(edges: .vertical)
+        case .y2k:
+            Rectangle().fill(Y2K.chromeGradient).frame(width: 3)
+        case .minimal, .sapphire:
+            Rectangle().fill(Color(.separator)).frame(width: 1)
+        }
+    }
+
+    private var rowText: Color {
+        switch theme {
+        case .rally: Rally.ink
+        case .y2k: Y2K.chromeDark
+        case .minimal, .sapphire: .primary
+        }
+    }
+
+    private var rowHighlightText: Color {
+        switch theme {
+        case .rally: Rally.decalNavy
+        case .y2k: .white
+        case .minimal, .sapphire: Color(.systemBackground)
+        }
+    }
+}
+
+private struct QueueRowBackground: ViewModifier {
+    let theme: AppTheme
+    let isCurrent: Bool
+
+    func body(content: Content) -> some View {
+        if theme == .rally {
+            content.rallyMisprint(RoundedRectangle(cornerRadius: 10),
+                                  fill: isCurrent ? Rally.marigold : Rally.card,
+                                  outline: 2, registration: isCurrent ? 1 : 0)
+        } else {
+            content
+                .background(
+                    Capsule()
+                        .fill(
+                            isCurrent
+                            ? (theme == .y2k
+                               ? AnyShapeStyle(LinearGradient(colors: [Y2K.pink, Y2K.purple], startPoint: .leading, endPoint: .trailing))
+                               : AnyShapeStyle(Color.primary))
+                            : (theme == .y2k
+                               ? AnyShapeStyle(.white.opacity(0.55))
+                               : AnyShapeStyle(Color(.secondarySystemBackground)))
+                        )
+                )
+                .overlay(Capsule().strokeBorder(theme == .y2k ? Color.white.opacity(0.8) : .clear, lineWidth: 1))
+        }
+    }
 }

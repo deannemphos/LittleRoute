@@ -2,9 +2,9 @@
 //  SpinningAlbumView.swift
 //  LittleRoute
 //
-//  Circular album cover that spins like a CD while music plays.
-//  Pulls artwork from the mp3's ID3 tags, falling back to a Y2K
-//  holographic disc when no artwork is embedded.
+//  The turning part of the record: album art (or a themed fallback disc)
+//  clipped to the vinyl ring, with grooves. Pulls artwork from the mp3's
+//  ID3 tags.
 //
 
 import SwiftUI
@@ -14,12 +14,24 @@ import SwiftData
 import UIKit
 import os
 
-struct SpinningAlbumView: View {
+struct Annulus: Shape {
+    var holeRatio: CGFloat
+
+    func path(in rect: CGRect) -> Path {
+        var path = Path(ellipseIn: rect)
+        guard holeRatio > 0 else { return path }
+        let inset = rect.width * (1 - holeRatio) / 2
+        path.addEllipse(in: rect.insetBy(dx: inset, dy: inset))
+        return path
+    }
+}
+
+struct SpinningAlbumView<Fallback: View>: View {
     let audioManager: AudioPlayerManager
     let diameter: CGFloat
-
-    @AppStorage(AppTheme.storageKey) private var themeRaw = AppTheme.y2k.rawValue
-    private var theme: AppTheme { AppTheme.current(from: themeRaw) }
+    var holeRatio: CGFloat = 0
+    var grooveColor: Color = .clear
+    @ViewBuilder var fallback: Fallback
 
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.effectsEnabled) private var effectsEnabled
@@ -67,50 +79,33 @@ struct SpinningAlbumView: View {
     var body: some View {
         let request = artworkRequest
         ZStack {
-            // Album art (or holographic fallback disc)
             Group {
                 if let artwork, artwork.request == request {
                     Image(uiImage: artwork.image)
                         .resizable()
                         .scaledToFill()
-                } else if theme == .y2k {
-                    AngularGradient(
-                        colors: [Y2K.cyan, Y2K.pink, Y2K.lime, Y2K.purple, Y2K.cyan],
-                        center: .center
-                    )
-                    .overlay(
-                        Image(systemName: "music.note")
-                            .font(.system(size: diameter * 0.22, weight: .bold))
-                            .foregroundStyle(.white.opacity(0.8))
-                    )
                 } else {
-                    // Flat minimal disc
-                    Color(.secondarySystemBackground)
-                        .overlay(
-                            Image(systemName: "music.note")
-                                .font(.system(size: diameter * 0.22, weight: .light))
-                                .foregroundStyle(.secondary)
-                        )
+                    fallback
                 }
             }
             .frame(width: diameter, height: diameter)
-            .clipShape(Circle())
 
-            // CD groove rings + center hole
-            Circle()
-                .strokeBorder(theme == .y2k ? Color.white.opacity(0.25) : Color(.separator), lineWidth: diameter * 0.02)
-                .frame(width: diameter * 0.55, height: diameter * 0.55)
-            Circle()
-                .fill(theme == .y2k ? AnyShapeStyle(Y2K.chromeGradient) : AnyShapeStyle(Color(.systemBackground)))
-                .frame(width: diameter * 0.14, height: diameter * 0.14)
-                .overlay(Circle().strokeBorder(theme == .y2k ? Color.white.opacity(0.7) : Color(.separator), lineWidth: 1.5))
+            Canvas { context, size in
+                let rings = 14
+                let outer = size.width / 2
+                let inner = outer * holeRatio
+                for ring in 1..<rings {
+                    let radius = inner + (outer - inner) * CGFloat(ring) / CGFloat(rings)
+                    let groove = CGRect(x: size.width / 2 - radius, y: size.height / 2 - radius,
+                                        width: radius * 2, height: radius * 2)
+                    context.stroke(Path(ellipseIn: groove), with: .color(grooveColor),
+                                   lineWidth: ring.isMultiple(of: 3) ? 1.2 : 0.6)
+                }
+            }
+            .frame(width: diameter, height: diameter)
         }
+        .clipShape(Annulus(holeRatio: holeRatio), style: FillStyle(eoFill: true))
         .rotationEffect(.degrees(restAngle + (isSpinning ? 360.0 : 0.0)))
-        // Rim (doesn't rotate)
-        .overlay(
-            Circle().strokeBorder(theme.rim, lineWidth: theme == .y2k ? 5 : 1)
-        )
-        .shadow(color: theme == .y2k ? Y2K.purple.opacity(0.5) : .clear, radius: 14)
         .accessibilityHidden(true)
         .onAppear { isVisible = true }
         .onScrollVisibilityChange(threshold: 0.1) { isVisible = $0 }

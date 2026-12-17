@@ -2,9 +2,8 @@
 //  ContextRingView.swift
 //  LittleRoute
 //
-//  A spinning dashed ring with a bouncy looping scale animation.
-//  Its color tracks the active music context so the user gets an
-//  ambient cue of what zone they're in.
+//  The turntable's platter edge. Its colour tracks the active music context,
+//  and its strobe dots turn while music plays.
 //
 
 import SwiftUI
@@ -14,56 +13,53 @@ struct ContextRingView: View {
     let diameter: CGFloat
     var color: Color
     let isPlaying: Bool
+    var theme: AppTheme = .defaultTheme
 
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.effectsEnabled) private var effectsEnabled
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isVisible = false
     @State private var spinning = false
-    @State private var bouncing = false
 
     private var shouldAnimate: Bool {
-        isVisible && scenePhase == .active && !reduceMotion && isPlaying
+        effectsEnabled && isVisible && scenePhase == .active && !reduceMotion && isPlaying
     }
 
+    private var edgeWidth: CGFloat { max(6, diameter * 0.04) }
+
     var body: some View {
-        Circle()
-            .stroke(
-                color.opacity(0.8),
-                style: StrokeStyle(lineWidth: 4, lineCap: .round, dash: [1, 14])
-            )
-            .frame(width: diameter, height: diameter)
-            .rotationEffect(.degrees(spinning ? 360 : 0))
-            .scaleEffect(reduceMotion ? 1 : (bouncing ? 1.04 : 0.97))
-            .shadow(color: color.opacity(0.5), radius: 6)
-            .animation(shouldAnimate ? .easeInOut(duration: 0.6) : nil, value: context)
-            .onAppear { isVisible = true }
-            .onScrollVisibilityChange(threshold: 0.1) { isVisible = $0 }
-            .onChange(of: shouldAnimate) { _, animate in
-                if animate { startAnimations() } else { stopAnimations() }
-            }
-            .onDisappear {
-                isVisible = false
-                stopAnimations()
-            }
-            .allowsHitTesting(false)
-            // purely ambient: the context it's tinted for is spoken by the label
-            // right underneath it, so this would just be a stop with nothing to say
-            .accessibilityHidden(true)
+        ZStack {
+            Circle().fill(color)
+            Circle()
+                .stroke(theme == .rally ? Rally.printInk.opacity(0.6) : Color.white.opacity(0.6),
+                        style: StrokeStyle(lineWidth: edgeWidth * 0.45, dash: [1.5, edgeWidth * 0.55]))
+                .padding(edgeWidth / 2)
+                .rotationEffect(.degrees(spinning ? 360 : 0))
+        }
+        .frame(width: diameter, height: diameter)
+        .animation(shouldAnimate ? .easeInOut(duration: 0.6) : nil, value: context)
+        .onAppear { isVisible = true }
+        .onScrollVisibilityChange(threshold: 0.1) { isVisible = $0 }
+        .onChange(of: shouldAnimate) { _, animate in
+            if animate { startAnimations() } else { stopAnimations() }
+        }
+        .onDisappear {
+            isVisible = false
+            stopAnimations()
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 
     private func startAnimations() {
         withAnimation(.linear(duration: 8).repeatForever(autoreverses: false)) {
             spinning = true
         }
-        withAnimation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true)) {
-            bouncing = true
-        }
     }
 
     private func stopAnimations() {
         withAnimation(nil) {
             spinning = false
-            bouncing = false
         }
     }
 }

@@ -64,7 +64,7 @@ private struct LibraryContent: View {
     @State private var showReport = false
     @State private var playbackFeedback = false
 
-    @AppStorage(AppTheme.storageKey) private var themeRaw = AppTheme.minimal.rawValue
+    @AppStorage(AppTheme.storageKey) private var themeRaw = AppTheme.defaultTheme.rawValue
     private var theme: AppTheme { AppTheme.current(from: themeRaw) }
 
     init(sortByArtist: Binding<Bool>) {
@@ -100,9 +100,13 @@ private struct LibraryContent: View {
         let visible = visibleSongs(imported)
         NavigationStack {
             ZStack {
-                Color.clear
-                    .background(theme.background)
-                    .ignoresSafeArea()
+                if theme == .rally {
+                    RallyPaper()
+                } else {
+                    Color.clear
+                        .background(theme.background)
+                        .ignoresSafeArea()
+                }
 
                 if storeHealth.isDegraded {
                     ContentUnavailableView(
@@ -118,7 +122,7 @@ private struct LibraryContent: View {
                         Text("Add MP3s from Files, then tag where they should play.")
                     } actions: {
                         Button("Import MP3s") { beginImport() }
-                            .buttonStyle(.borderedProminent)
+                            .modifier(ProminentButton(theme: theme))
                             .disabled(audioManager.isImporting)
                     }
                 } else if visible.isEmpty {
@@ -152,6 +156,8 @@ private struct LibraryContent: View {
             }
             .navigationTitle("My Music")
             .navigationBarTitleDisplayMode(.inline)
+            .tint(theme == .rally ? Rally.accentText : nil)
+            .foregroundStyle(theme == .rally ? AnyShapeStyle(Rally.ink) : AnyShapeStyle(.foreground))
             .sensoryFeedback(.selection, trigger: selection)
             .sensoryFeedback(.selection, trigger: playbackFeedback)
             .modifier(LibrarySearch(query: $searchText))
@@ -287,7 +293,19 @@ private struct LibraryContent: View {
             }
         }
         .padding(.horizontal)
-        .background(.regularMaterial)
+        .padding(.vertical, theme == .rally ? 6 : 0)
+        .background { barBackground }
+    }
+
+    @ViewBuilder
+    private var barBackground: some View {
+        if theme == .rally {
+            Rally.card
+                .overlay(alignment: .bottom) { Rectangle().fill(Rally.ink).frame(height: 2) }
+                .ignoresSafeArea(edges: .horizontal)
+        } else {
+            Rectangle().fill(.regularMaterial)
+        }
     }
 
     private func beginImport(replace: Bool = false) {
@@ -303,7 +321,7 @@ private struct LibraryContent: View {
                 Button("Cancel") { audioManager.cancelImport() }.frame(minHeight: 44)
             }
             .padding(.horizontal)
-            .background(.regularMaterial)
+            .background { barBackground }
         } else if let report = audioManager.importReport {
             HStack {
                 Button {
@@ -331,7 +349,7 @@ private struct LibraryContent: View {
                 .accessibilityLabel("Dismiss Report")
             }
             .padding(.horizontal)
-            .background(.regularMaterial)
+            .background { barBackground }
         }
     }
 
@@ -382,19 +400,12 @@ private struct LibraryContent: View {
             if isExpanded && !selecting {
                 Text("Imported audio: \(song.songName).mp3")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(cardSubtitleColor)
                 TagEditor(targets: [song], library: songs, theme: theme)
             }
         }
         .padding(12)
-        .background(
-            RoundedRectangle(cornerRadius: 16)
-                .fill(theme == .y2k ? AnyShapeStyle(Color.white.opacity(0.55)) : AnyShapeStyle(Color(.secondarySystemBackground)))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 16)
-                .strokeBorder(theme == .y2k ? AnyShapeStyle(Color.white.opacity(0.8)) : AnyShapeStyle(Color(.separator)), lineWidth: 1)
-        )
+        .modifier(SongCardBackground(theme: theme))
     }
 
     private func songDetails(_ song: Song, selected: Bool) -> some View {
@@ -411,10 +422,10 @@ private struct LibraryContent: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(song.title)
                         .themedFont(.cardTitle, theme: theme)
-                        .foregroundStyle(theme == .y2k ? Y2K.chromeDark : .primary)
+                        .foregroundStyle(cardTitleColor)
                     Text(song.artist ?? "Unknown Artist")
                         .themedFont(.cardSubtitle, theme: theme)
-                        .foregroundStyle(theme == .y2k ? Y2K.chromeDark.opacity(0.7) : .secondary)
+                        .foregroundStyle(cardSubtitleColor)
                     if song.taggedContexts.isEmpty {
                         Label("No tags · manual play only", systemImage: "exclamationmark.triangle")
                             .font(.caption)
@@ -432,6 +443,22 @@ private struct LibraryContent: View {
         .buttonStyle(.plain)
         .accessibilityValue(selecting ? (selected ? "Selected" : "Not selected") : "")
         .accessibilityHint(selecting ? "Toggles selection." : "Plays this song and locks the queue.")
+    }
+
+    private var cardTitleColor: Color {
+        switch theme {
+        case .rally: Rally.ink
+        case .y2k: Y2K.chromeDark
+        case .minimal, .sapphire: .primary
+        }
+    }
+
+    private var cardSubtitleColor: Color {
+        switch theme {
+        case .rally: Rally.inkSoft
+        case .y2k: Y2K.chromeDark.opacity(0.7)
+        case .minimal, .sapphire: .secondary
+        }
     }
 
     private func deleteSong(_ song: Song) {
@@ -482,7 +509,9 @@ private struct TagEditor: View {
 
     private func tagGroup(_ label: String, _ contexts: [MusicContext]) -> some View {
         VStack(alignment: .leading) {
-            Text(label).font(.subheadline.bold()).accessibilityAddTraits(.isHeader)
+            RallyDecalHeader(label, theme: theme)
+                .font(theme == .rally ? nil : .subheadline.bold())
+                .accessibilityAddTraits(.isHeader)
             LazyVGrid(columns: [GridItem(.adaptive(minimum: chipMinWidth), spacing: 8)], spacing: 8) {
                 ForEach(contexts, id: \.self) { context in
                     contextChip(context)
@@ -505,39 +534,16 @@ private struct TagEditor: View {
                 if count > 0 {
                     Image(systemName: isTagged ? "checkmark" : "minus").accessibilityHidden(true)
                 }
-                Text(context.tagName)
+                Text(theme == .rally ? context.tagName.uppercased() : context.tagName)
             }
             .themedFont(.chipLabel, theme: theme)
             .lineLimit(2)
             .minimumScaleFactor(0.75)
-            .foregroundStyle(
-                isTagged
-                    ? (theme == .y2k ? Color.white : Color(.systemBackground))
-                    : (theme == .y2k ? Y2K.chromeDark : .primary)
-            )
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
-            .frame(maxWidth: .infinity, minHeight: 44)
-            .contentShape(Rectangle())
-            .background(
-                Capsule().fill(
-                    isTagged
-                        ? (theme == .y2k
-                            ? AnyShapeStyle(
-                                LinearGradient(colors: [Y2K.pink, Y2K.purple], startPoint: .leading, endPoint: .trailing))
-                            : AnyShapeStyle(Color.primary))
-                        : AnyShapeStyle(Color.clear)
-                )
-            )
-            .overlay(
-                Capsule().strokeBorder(
-                    theme == .y2k ? AnyShapeStyle(Y2K.chromeGradient) : AnyShapeStyle(Color(.separator)),
-                    lineWidth: 1
-                )
-            )
+            .modifier(ChipStyle(theme: theme, context: context, isTagged: isTagged))
         }
         .buttonStyle(.plain)
         .sensoryFeedback(.selection, trigger: count)
+        .accessibilityLabel(context.tagName)
         .accessibilityValue(isTagged ? "On" : (count == 0 ? "Off" : "Partially selected"))
         .accessibilityHint(isTagged ? "Removes this tag." : "Adds this tag.")
     }
@@ -553,6 +559,87 @@ private struct TagEditor: View {
         } catch {
             for (song, tags) in zip(targets, previousTags) { song.locations = tags }
             saveError = "\(error.localizedDescription) Your previous tags were restored. Try again."
+        }
+    }
+}
+
+private struct SongCardBackground: ViewModifier {
+    let theme: AppTheme
+
+    func body(content: Content) -> some View {
+        switch theme {
+        case .rally:
+            content.rallyMisprint(RoundedRectangle(cornerRadius: 14), fill: Rally.card)
+        case .y2k, .minimal, .sapphire:
+            content
+                .background(
+                    RoundedRectangle(cornerRadius: 16)
+                        .fill(theme == .y2k ? AnyShapeStyle(Color.white.opacity(0.55)) : AnyShapeStyle(Color(.secondarySystemBackground)))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 16)
+                        .strokeBorder(theme == .y2k ? AnyShapeStyle(Color.white.opacity(0.8)) : AnyShapeStyle(Color(.separator)), lineWidth: 1)
+                )
+        }
+    }
+}
+
+private struct ChipStyle: ViewModifier {
+    let theme: AppTheme
+    let context: MusicContext
+    let isTagged: Bool
+
+    func body(content: Content) -> some View {
+        if theme == .rally {
+            content
+                .foregroundStyle(isTagged ? context.rallyTintText : Rally.ink)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .contentShape(Rectangle())
+                .background(RoundedRectangle(cornerRadius: 6).fill(isTagged ? context.rallyTint : Rally.card))
+                .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Rally.ink, lineWidth: 2))
+                .background(RoundedRectangle(cornerRadius: 6).fill(isTagged ? Rally.ink : .clear).offset(x: 2, y: 2))
+                .rotationEffect(.degrees(isTagged ? -1.5 : 0))
+        } else {
+            content
+                .foregroundStyle(
+                    isTagged
+                        ? (theme == .y2k ? Color.white : Color(.systemBackground))
+                        : (theme == .y2k ? Y2K.chromeDark : .primary)
+                )
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .contentShape(Rectangle())
+                .background(
+                    Capsule().fill(
+                        isTagged
+                            ? (theme == .y2k
+                                ? AnyShapeStyle(
+                                    LinearGradient(colors: [Y2K.pink, Y2K.purple], startPoint: .leading, endPoint: .trailing))
+                                : AnyShapeStyle(Color.primary))
+                            : AnyShapeStyle(Color.clear)
+                    )
+                )
+                .overlay(
+                    Capsule().strokeBorder(
+                        theme == .y2k ? AnyShapeStyle(Y2K.chromeGradient) : AnyShapeStyle(Color(.separator)),
+                        lineWidth: 1
+                    )
+                )
+        }
+    }
+}
+
+private struct ProminentButton: ViewModifier {
+    let theme: AppTheme
+
+    func body(content: Content) -> some View {
+        if theme == .rally {
+            content.buttonStyle(RallyPillButtonStyle(isActive: true))
+        } else {
+            content.buttonStyle(.borderedProminent)
         }
     }
 }
