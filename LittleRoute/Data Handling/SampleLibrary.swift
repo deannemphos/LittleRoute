@@ -1,0 +1,88 @@
+#if DEBUG
+import Foundation
+import SwiftData
+
+/// `--ui-testing --sample-library [--context beach] [--playing]`: the design's sample songs with
+/// silent audio, in a temporary store, for screenshots and UI tests.
+enum SampleLibrary {
+    static let isRequested = PlaybackCoordinator.isTesting
+        && ProcessInfo.processInfo.arguments.contains("--sample-library")
+
+    static var requestedContext: MusicContext? {
+        let arguments = ProcessInfo.processInfo.arguments
+        guard PlaybackCoordinator.isTesting, let flag = arguments.firstIndex(of: "--context"),
+              arguments.indices.contains(flag + 1) else { return nil }
+        return MusicContext(storageKey: arguments[flag + 1])
+    }
+
+    static let directory = FileManager.default.temporaryDirectory
+        .appendingPathComponent("SampleMusic", isDirectory: true)
+
+    private struct Sample {
+        let title: String
+        let artist: String
+        let cover: String
+        let seconds: Int
+        let contexts: String
+    }
+
+    private static let samples = [
+        Sample(title: "Tidewater Radio", artist: "Marrow Coast", cover: "tidewater", seconds: 214, contexts: "beach water all driving"),
+        Sample(title: "Last Bus, Upper Deck", artist: "Ines Falk", cover: "nightbus", seconds: 187, contexts: "city nightlife street rainy"),
+        Sample(title: "Peach Weather", artist: "The Lido Club", cover: "peach", seconds: 201, contexts: "beach park restaurant town"),
+        Sample(title: "Gravel", artist: "Otto Ganz", cover: "gravel", seconds: 243, contexts: "gym driving mountain all"),
+        Sample(title: "Orchard Steps", artist: "Wren Aldous", cover: "orchard", seconds: 176, contexts: "park home town beach"),
+        Sample(title: "Carrier Wave", artist: "Static Hotel", cover: "static", seconds: 262, contexts: "work traveling nightlife store"),
+        Sample(title: "Slow Ferry", artist: "Marrow Coast", cover: "ferry", seconds: 231, contexts: "water beach traveling rainy"),
+        Sample(title: "Sundial", artist: "Pilar Voss", cover: "sundial", seconds: 194, contexts: "driving park beach restaurant"),
+        Sample(title: "Harbour Lights Out", artist: "Ines Falk", cover: "harbor", seconds: 222, contexts: "water nightlife city beach"),
+        Sample(title: "Postcard, No Stamp", artist: "The Lido Club", cover: "postcard", seconds: 168, contexts: "traveling town all beach"),
+        Sample(title: "Two Left Skis", artist: "Wren Aldous", cover: "gravel", seconds: 205, contexts: "snowy mountain home"),
+        Sample(title: "Office Fern", artist: "Otto Ganz", cover: "orchard", seconds: 159, contexts: "work home"),
+        Sample(title: "Double Espresso Set", artist: "Static Hotel", cover: "nightbus", seconds: 238, contexts: "gym nightlife driving city"),
+        Sample(title: "Corner Table", artist: "Pilar Voss", cover: "peach", seconds: 190, contexts: "restaurant city park")
+    ]
+
+    static func cover(for songName: String) -> String? {
+        isRequested ? samples.first { $0.title == songName }?.cover : nil
+    }
+
+    @MainActor
+    static func install(in modelContext: ModelContext, audio: AudioPlayerManager) {
+        do {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            let songs = try samples.map { sample in
+                let file = directory.appendingPathComponent("\(sample.title).mp3")
+                if !FileManager.default.fileExists(atPath: file.path) {
+                    try silence(seconds: sample.seconds).write(to: file)
+                }
+                let song = Song(title: sample.title, songName: sample.title, artist: sample.artist,
+                                locations: sample.contexts.components(separatedBy: " "),
+                                populationMin: nil, populationMax: nil, isImported: true)
+                modelContext.insert(song)
+                return song
+            }
+            try modelContext.save()
+            let context = requestedContext ?? .beach
+            UserDefaults.standard.removeObject(forKey: "playbackPosition")
+            audio.reloadQueue(newContext: context, shuffle: false, songs: songs)
+            if let first = songs.first(where: { $0.isTagged(context) }), audio.currentSong !== first {
+                audio.play(song: first)
+                audio.musicPlayPause()
+            }
+            audio.seek(to: 31)
+            if ProcessInfo.processInfo.arguments.contains("--playing"), audio.isPaused { audio.musicPlayPause() }
+        } catch {
+            assertionFailure("Sample library: \(error)")
+        }
+    }
+
+    /// Empty MPEG-1 Layer III frames: 32 kbps, 44.1 kHz, mono.
+    private static func silence(seconds: Int) -> Data {
+        var frame = Data([0xff, 0xfb, 0x10, 0xc4])
+        frame.append(Data(repeating: 0, count: 100))
+        let count = (44_100 * seconds + 1_151) / 1_152
+        return (0..<count).reduce(into: Data(capacity: count * frame.count)) { data, _ in data.append(frame) }
+    }
+}
+#endif

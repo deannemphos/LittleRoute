@@ -1,350 +1,149 @@
 import SwiftUI
 import SwiftData
 import UniformTypeIdentifiers
-import UIKit
 
 struct ContentView: View {
     @Binding var idle: Bool
-    private let audioManager = AudioPlayerManager.shared
+    private let audio = AudioPlayerManager.shared
     @Environment(\.modelContext) private var modelContext
     @Environment(\.modelStoreHealth) private var storeHealth
-    @Environment(\.openURL) private var openURL
-    @Environment(LocationHandler.self) private var locationHandler
-    @Environment(ContextDetector.self) private var contextDetector
-    @State private var queueDrawerOpen = false
+    @Environment(LocationHandler.self) private var location
+    @Environment(ContextDetector.self) private var detector
+    @AppStorage("adaptationEnabled") private var adaptationEnabled = false
+    @AppStorage("contextLocked") private var contextLocked = false
+    @State private var showQueue = false
     @State private var showLibrary = false
     @State private var showFileImporter = false
     @State private var showImportResult = false
-    @State private var showExpandedMap = false
+    @State private var showMap = false
     @State private var showSettings = false
-    @AppStorage("adaptationEnabled") private var adaptationEnabled = false
-    @AppStorage("contextLocked") private var contextLocked = false
-    @Environment(\.effectsEnabled) private var effectsEnabled
-    @State private var showDetails = false
-    @State private var transportTap = 0
 
-    private var covered: Bool {
-        queueDrawerOpen || showLibrary || showExpandedMap || showSettings || showDetails || showFileImporter
-    }
+    private var covered: Bool { showQueue || showLibrary || showMap || showSettings || showFileImporter }
 
     private var canIdle: Bool {
-        adaptationEnabled && !contextLocked && audioManager.hasLibrarySongs && audioManager.isPaused
-            && !showExpandedMap && !showDetails && !showSettings
+        adaptationEnabled && !contextLocked && audio.hasLibrarySongs && audio.isPaused && !showMap && !showSettings
+    }
+
+    private var located: Bool {
+        (adaptationEnabled && location.isAuthorized) || (PlaybackCoordinator.isTesting && detector.snapshot != nil)
     }
 
     var body: some View {
-        player
-        .sensoryFeedback(.selection, trigger: covered) { _, opening in opening }
-        .preferredColorScheme(.light)
-        .sheet(isPresented: $queueDrawerOpen) {
-            QueueView(audioManager: audioManager)
-        }
-        .onChange(of: covered, initial: true) { _, covered in
-            audioManager.setProgressVisible(!covered)
-        }
-        .task(id: canIdle) {
-            idle = false
-            guard canIdle else { return }
-            do { try await Task.sleep(for: .seconds(60)) } catch { return }
-            idle = true
-        }
-        .tint(.black)
-        .sheet(isPresented: $showLibrary) { LibraryView() }
-        .sheet(isPresented: $showDetails) { details }
-        .sheet(isPresented: $showSettings) {
-            SettingsView(contextDetector: contextDetector, locationHandler: locationHandler)
-        }
-        .fullScreenCover(isPresented: $showExpandedMap) {
-            ExpandedContextMap(contextDetector: contextDetector, audioManager: audioManager)
-        }
-        .fileImporter(isPresented: $showFileImporter, allowedContentTypes: [.mp3], allowsMultipleSelection: true) { result in
-            switch result {
-            case .success(let urls):
-                Task {
-                    await audioManager.importSongs(from: urls, modelContext: modelContext)
-                    showImportResult = !showLibrary && audioManager.importReport != nil
+        screen
+            .sensoryFeedback(.selection, trigger: covered) { _, opening in opening }
+            .onChange(of: covered, initial: true) { _, covered in audio.setProgressVisible(!covered) }
+            .task(id: canIdle) {
+                idle = false
+                guard canIdle else { return }
+                do { try await Task.sleep(for: .seconds(60)) } catch { return }
+                idle = true
+            }
+            .sheet(isPresented: $showQueue) { QueueView(audioManager: audio) }
+            .sheet(isPresented: $showLibrary) { LibraryView() }
+            .sheet(isPresented: $showSettings) { SettingsView(contextDetector: detector, locationHandler: location) }
+            .fullScreenCover(isPresented: $showMap) { MapScreen(detector: detector, audio: audio) }
+            .fileImporter(isPresented: $showFileImporter, allowedContentTypes: [.mp3], allowsMultipleSelection: true) { result in
+                switch result {
+                case .success(let urls):
+                    Task {
+                        await audio.importSongs(from: urls, modelContext: modelContext)
+                        showImportResult = !showLibrary && audio.importReport != nil
+                    }
+                case .failure(let error):
+                    audio.importReport = "The selected files could not be opened: \(error.localizedDescription)"
+                    showImportResult = true
                 }
-            case .failure(let error):
-                audioManager.importReport = "The selected files could not be opened: \(error.localizedDescription)"
-                showImportResult = true
+            }
+            .alert("LittleRoute", isPresented: Binding(
+                get: { !covered && (audio.playbackError != nil || (showImportResult && audio.importReport != nil)) },
+                set: { if !$0 { audio.clearPlaybackError(); showImportResult = false } }
+            )) {
+                Button("OK") {
+                    if audio.playbackError == nil { audio.importReport = nil }
+                    audio.clearPlaybackError()
+                }
+            } message: {
+                Text(audio.playbackError ?? audio.importReport ?? "")
+            }
+    }
+
+    @ViewBuilder
+    private var screen: some View {
+        if storeHealth.isDegraded {
+            notice(title: "Your library can't be opened",
+                   detail: "Nothing was deleted. Close LittleRoute and open it again.")
+                .accessibilityIdentifier("libraryStoreWarning")
+        } else if audio.hasLibrarySongs {
+            player
+        } else {
+            PlayerScreen(context: .all, pose: .waiting, onSettings: { showSettings = true }) {
+                BlankDisc()
+            } deck: { height in
+                NoteDeck(height: height) {
+                    Text("Add your MP3s").type(.display).accessibilityAddTraits(.isHeader)
+                } square: {
+                    ActionSquare(icon: .add, label: "Choose MP3s from Files", primary: true) { showFileImporter = true }
+                        .disabled(audio.isImporting)
+                        .accessibilityIdentifier("firstImport")
+                }
             }
         }
-        .alert("LittleRoute", isPresented: Binding(
-            get: { !covered && (audioManager.playbackError != nil || (showImportResult && audioManager.importReport != nil)) },
-            set: { if !$0 { audioManager.clearPlaybackError(); showImportResult = false } }
-        )) {
-            if audioManager.playbackError == nil {
-                if !audioManager.lastImportedNames.isEmpty && audioManager.isPaused && !audioManager.songQueue.isEmpty {
-                    Button("Play Now") { audioManager.importReport = nil; audioManager.musicPlayPause() }
-                }
-                Button("Open Library") { showLibrary = true }
+    }
+
+    private func notice(title: LocalizedStringKey, detail: LocalizedStringKey) -> some View {
+        PlayerScreen(context: .all, pose: .waiting, onSettings: { showSettings = true }) {
+            BlankDisc()
+        } deck: { height in
+            NoteDeck(height: height) {
+                Text(title).type(.heading).accessibilityAddTraits(.isHeader)
+                Text(detail).type(.body)
+            } square: {
+                Color.clear
             }
-            Button("Done", role: .cancel) {
-                if audioManager.playbackError == nil { audioManager.importReport = nil }
-                audioManager.clearPlaybackError()
-            }
-        } message: {
-            Text(audioManager.playbackError ?? audioManager.importReport ?? "")
+            .dynamicTypeSize(...DynamicTypeSize.accessibility2)
         }
     }
 
     private var player: some View {
-        GeometryReader { proxy in
-            let side = max(150, min(460, proxy.size.width - 40, proxy.size.height - 397))
-            ScrollView {
-                VStack(spacing: 14) {
-                    topBar
-                    cover(size: side)
-                        .overlay(alignment: .bottomLeading) { contextBubble }
-                        .padding(.bottom, 10)
-                    Spacer(minLength: 0)
-                    if storeHealth.isDegraded {
-                        Text("Your library could not be opened. Importing and editing are unavailable. Your saved music has not been deleted. Reopen LittleRoute to retry.")
-                            .accessibilityIdentifier("libraryStoreWarning")
-                    } else if !audioManager.hasLibrarySongs {
-                        Text("Your music, on the move.")
-                            .type(.display)
-                        Text("Add MP3s from Files, then group them by place.")
-                            .font(.subheadline.weight(.medium))
-                        Button { showFileImporter = true } label: {
-                            Label { Text("Import Music") } icon: { RouteIcon(.add, size: 18) }
-                                .font(.headline).padding(.horizontal, 24).padding(.vertical, 15)
-                                .background(.black, in: Capsule()).foregroundStyle(Palette.paper.ground)
-                        }
-                        .disabled(audioManager.isImporting)
-                        .accessibilityIdentifier("firstImport")
-                    } else if audioManager.songQueue.isEmpty {
-                        Text("No matches for this area").font(.title2.bold())
-                        Button("Choose Music") { showLibrary = true }.buttonStyle(.bordered)
-                    } else {
-                        track
-                        transport
-                        PlaybackProgressView(audioManager: audioManager)
-                    }
-                    if audioManager.isImporting {
-                        ProgressView("Importing songs", value: audioManager.importProgress)
-                        Button("Cancel Import") { audioManager.cancelImport() }
-                    }
-                    Spacer(minLength: 0)
-                    footer
+        PlayerScreen(context: audio.currentContext, pose: .at(audio.currentContext),
+                     onSettings: { showSettings = true }) {
+            let spinning = !audio.isPaused && !covered
+            if located {
+                MapDisc(detector: detector, location: location.currentLocation, context: audio.currentContext,
+                        song: audio.currentSong, spinning: spinning) { showMap = true }
+            } else {
+                BlankDisc(song: audio.currentSong, spinning: spinning, onLocate: locate)
+                    .accessibilityAction(named: "Open map") { showMap = true }
+            }
+        } deck: { height in
+            VStack(spacing: Space.s) {
+                NowPlaying(audio: audio, title: audio.currentSong?.title ?? "No songs for this place",
+                           artist: audio.currentSong.map { $0.artist ?? "Unknown artist" } ?? " ")
+                    .disabled(audio.songQueue.isEmpty)
+                Transport(audio: audio, height: height)
+                    .disabled(audio.songQueue.isEmpty)
+                SquareRow(height: Size.hit) {
+                    IconButton(icon: .library, label: "Library", filled: true) { showLibrary = true }
+                        .frame(maxWidth: .infinity)
+                        .accessibilityIdentifier("openLibrary")
+                    Color.clear.accessibilityHidden(true)
+                    IconButton(icon: .queue, label: "Queue", filled: true) { showQueue = true }
+                        .frame(maxWidth: .infinity)
+                        .accessibilityIdentifier("openQueue")
                 }
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: 460, minHeight: proxy.size.height - 16)
-                .padding(.horizontal, 20).padding(.vertical, 8)
-                .frame(maxWidth: .infinity)
-            }
-            .scrollBounceBehavior(.basedOnSize)
-        }
-        .buttonStyle(PlayerButtonStyle())
-        .foregroundStyle(.black)
-        .background(Palette.paper.ground.ignoresSafeArea())
-    }
-
-    private var topBar: some View {
-        HStack(spacing: 0) {
-            Text("LittleRoute")
-                .type(.display).lineLimit(1).minimumScaleFactor(0.6)
-                .accessibilityAddTraits(.isHeader)
-            Spacer(minLength: 4)
-            Button { showSettings = true } label: { RouteIcon(.settings) }
-                .offset(y: 4)
-                .accessibilityLabel("Settings").accessibilityIdentifier("openSettings")
-        }
-        .font(.title3.weight(.semibold))
-    }
-
-    private func cover(size: CGFloat) -> some View {
-        let mapSize = size * 0.52
-        return Button { showExpandedMap = true } label: {
-            AlbumArtwork(song: audioManager.currentSong, size: size)
-                .clipShape(RoundedRectangle(cornerRadius: size * 0.34, style: .continuous))
-                .overlay {
-                    if contextDetector.snapshot != nil && !covered && !contextLocked {
-                        ZonePreview(contextDetector: contextDetector, userLocation: locationHandler.currentLocation)
-                            .frame(width: mapSize, height: mapSize)
-                            .clipShape(RoundedRectangle(cornerRadius: mapSize * 0.2))
-                            .overlay(RoundedRectangle(cornerRadius: mapSize * 0.2).strokeBorder(.white, lineWidth: 3))
-                            .shadow(color: .black.opacity(0.2), radius: 6, y: 2)
-                    } else {
-                        RouteIcon(.map, size: 26)
-                            .frame(width: 54, height: 54)
-                            .routeGlass(in: RoundedRectangle(cornerRadius: 12), tint: .white.opacity(0.7))
-                    }
-                }
-                .overlay(alignment: .bottomTrailing) {
-                    RouteIcon(.expand, size: 18)
-                        .frame(width: 42, height: 42)
-                        .routeGlass(in: Circle(), tint: .white.opacity(0.7))
-                        .rotationEffect(.degrees(9))
-                        .padding(.trailing, size * 0.035)
-                        .padding(.bottom, size * 0.12)
-                }
-        }
-        .buttonStyle(PlayerButtonStyle())
-        .accessibilityLabel("Expand Map")
-        .accessibilityIdentifier("expandContextMap")
-    }
-
-    private var contextBubble: some View {
-        Button { showDetails = true } label: {
-            Label { Text(contextSummary) } icon: {
-                RouteIcon(contextLocked && adaptationEnabled ? .lock : .location, size: 17)
-            }
-            .font(.subheadline.bold()).lineLimit(2)
-            .padding(.horizontal, 16).padding(.vertical, 10)
-            .routeGlass(in: Capsule(), tint: Palette.paper.tone.opacity(0.84))
-        }
-        .accessibilityIdentifier("musicDetails")
-        .padding(.trailing, 60)
-        .offset(y: 4)
-    }
-
-    private var track: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(audioManager.currentSong?.title ?? "Choose a song")
-                .type(.display).lineLimit(2)
-                .minimumScaleFactor(0.75).accessibilityAddTraits(.isHeader)
-            HStack {
-                Text(audioManager.currentSong?.artist ?? "Unknown Artist")
-                    .font(.headline).lineLimit(1).layoutPriority(1)
-                Spacer(minLength: 6)
-                if effectsEnabled && !audioManager.isPaused {
-                    AudioVisualizerView(isPlaying: !covered, tint: .black, height: 16)
-                        .frame(maxWidth: 105)
-                }
-            }
-            .padding(.leading, 12)
-        }
-        .multilineTextAlignment(.leading)
-    }
-
-    private var transport: some View {
-        HStack(spacing: 0) {
-            Button { audioManager.toggleShuffle() } label: {
-                RouteIcon(.shuffle).opacity(audioManager.isShuffled ? 1 : 0.5)
-            }
-            .accessibilityLabel("Shuffle").accessibilityValue(audioManager.isShuffled ? "On" : "Off")
-            .sensoryFeedback(.selection, trigger: audioManager.isShuffled)
-            .offset(y: 12)
-            Spacer()
-            Button { transportTap += 1; audioManager.previous() } label: {
-                RouteIcon(.previous, size: 31)
-                    .frame(width: 52, height: 52).surface(in: Circle())
-            }.accessibilityLabel("Previous song")
-            Spacer()
-            Button { transportTap += 1; audioManager.musicPlayPause() } label: {
-                RouteIcon(audioManager.isPaused ? .play : .pause, size: 36)
-                    .foregroundStyle(Palette.paper.ground)
-                    .frame(width: 74, height: 74).background(.black, in: Circle())
-            }.accessibilityLabel(audioManager.isPaused ? "Play" : "Pause")
-                .offset(y: -6)
-            Spacer()
-            Button { transportTap += 1; audioManager.skip() } label: {
-                RouteIcon(.next, size: 31)
-                    .frame(width: 52, height: 52).surface(in: Circle())
-            }.accessibilityLabel("Next song")
-            Spacer()
-            Button { audioManager.cycleRepeatMode() } label: {
-                RouteIcon(audioManager.repeatLabel == "Repeat One" ? .loopOne : .loop)
-                    .opacity(audioManager.repeatLabel == "Repeat Off" ? 0.5 : 1)
-            }
-            .accessibilityLabel(audioManager.repeatLabel)
-            .sensoryFeedback(.selection, trigger: audioManager.repeatLabel)
-            .offset(y: 12)
-        }
-        .font(.title3.bold())
-        .sensoryFeedback(.impact(weight: .light), trigger: transportTap)
-    }
-
-    private var footer: some View {
-        HStack(spacing: 8) {
-            Button { showLibrary = true } label: {
-                footerLabel("Library", icon: .library)
-            }
-                .accessibilityLabel("Music library").accessibilityIdentifier("openLibrary")
-            Button { showFileImporter = true } label: {
-                RouteIcon(.add, size: 16)
-                    .frame(width: 32, height: 32)
-                    .background(.black, in: Circle()).foregroundStyle(Palette.paper.ground)
-            }
-            .offset(y: -5)
-            .accessibilityLabel("Import songs")
-            .disabled(storeHealth.isDegraded || audioManager.isImporting)
-            Button { queueDrawerOpen = true } label: {
-                footerLabel("Queue", icon: .queue)
-            }
-                .accessibilityLabel("Queue").accessibilityIdentifier("openQueue")
-        }
-        .buttonStyle(PlayerButtonStyle())
-    }
-
-    private func footerLabel(_ title: LocalizedStringKey, icon: RouteIcon.Mark) -> some View {
-        let badge = RouteIcon(icon, size: 17)
-            .foregroundStyle(Palette.paper.ground)
-            .frame(width: 32, height: 32)
-            .background(.black, in: Circle())
-        let text = Text(title).font(TypeStyle.label.font)
-        return ViewThatFits(in: .horizontal) {
-            HStack(spacing: 6) {
-                if icon == .library { badge }
-                text.fixedSize()
-                if icon == .queue { badge }
-            }
-            VStack(spacing: 4) {
-                badge
-                text
+                .padding(.top, Space.s)
             }
         }
-        .padding(6)
-        .frame(maxWidth: .infinity, minHeight: 44)
-        .surface(in: Capsule())
     }
 
-    private var contextSummary: String {
-        if !adaptationEnabled { return "How location works" }
-        if contextLocked { return "Context locked" }
-        if idle { return "Adaptation paused" }
-        if locationHandler.locationMessage != nil { return "Check location" }
-        if audioManager.isKeepingPreviousQueue { return "Keeping your previous queue" }
-        if let candidate = contextDetector.candidateContext { return "Entering \(candidate.displayName)…" }
-        if audioManager.queueSource == .all { return "Using fallback music" }
-        return audioManager.currentContext.displayName
-    }
-
-    private var details: some View {
-        NavigationStack {
-            Form {
-                Group {
-                    if adaptationEnabled {
-                        Toggle("Lock Current Context", isOn: $contextLocked)
-                        if let message = locationHandler.locationMessage {
-                            Text(message)
-                            Button("Open Location Settings") {
-                                if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
-                            }
-                        }
-                        if !contextLocked {
-                            ContextStatusView(contextDetector: contextDetector, audioManager: audioManager)
-                        }
-                    } else {
-                        Text("Tag songs in My Music. LittleRoute can switch queues when you settle into a new place, like a park or gym. Background adaptation is optional.")
-                        Button("Enable Location Adaptation") {
-                            contextLocked = false
-                            adaptationEnabled = true
-                        }
-                        .disabled(!audioManager.hasLibrarySongs || storeHealth.isDegraded)
-                        if !audioManager.hasLibrarySongs { Text("Import music first to enable adaptation.") }
-                    }
-                    LabeledContent("Songs in queue", value: audioManager.songQueue.count.formatted())
-                }
-                .paperRows()
-            }
-            .paperForm()
-            .navigationTitle("Why This Music?")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar { Button("Done") { showDetails = false } }
+    /// With access refused only iOS Settings can help; the map screen says so and links there.
+    private func locate() {
+        guard location.authorizationStatus != .denied, location.authorizationStatus != .restricted else {
+            showMap = true
+            return
         }
-        .presentationDetents([.medium, .large])
+        contextLocked = false
+        adaptationEnabled = true
+        location.requestLocationAuthorization()
     }
-
 }

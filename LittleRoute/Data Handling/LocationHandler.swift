@@ -26,6 +26,8 @@ final class LocationHandler: NSObject, @preconcurrency CLLocationManagerDelegate
         locationManagerDidChangeAuthorization(manager)
     }
 
+    var isAuthorized: Bool { authorizationStatus == .authorizedWhenInUse || authorizationStatus == .authorizedAlways }
+
     func requestLocationAuthorization() {
         if manager.authorizationStatus == .notDetermined { manager.requestWhenInUseAuthorization() }
     }

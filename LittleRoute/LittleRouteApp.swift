@@ -127,6 +127,11 @@ struct LittleRouteApp: App {
         #endif
         let coordinator = PlaybackCoordinator(detector: detector, audio: AudioPlayerManager.shared, location: handler,
                                               modelContext: container.mainContext, storeHealth: health)
+        #if DEBUG
+        if SampleLibrary.isRequested {
+            SampleLibrary.install(in: container.mainContext, audio: AudioPlayerManager.shared)
+        }
+        #endif
         _locationHandler = State(initialValue: handler)
         _contextDetector = State(initialValue: detector)
         _playbackCoordinator = State(initialValue: coordinator)

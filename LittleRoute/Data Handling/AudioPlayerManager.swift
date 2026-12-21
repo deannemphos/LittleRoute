@@ -24,11 +24,8 @@ class AudioPlayerManager: NSObject, AVAudioPlayerDelegate {
     private(set) var isLibraryQueue = false
     private(set) var isKeepingPreviousQueue = false
     private(set) var sleepTimerEnd: Date?
-    private enum RepeatMode: String {
-        case all = "Repeat All", one = "Repeat One", off = "Repeat Off"
-    }
-    private var repeatMode = RepeatMode.all
-    var repeatLabel: String { repeatMode.rawValue }
+    enum RepeatMode { case all, one, off }
+    private(set) var repeatMode = RepeatMode.all
     public private(set) var queueSource: MusicContext = .all
     public private(set) var playbackError: String?
     public var importReport: String?
@@ -483,6 +480,11 @@ class AudioPlayerManager: NSObject, AVAudioPlayerDelegate {
         if loadSong(at: previous, step: -1, avoidingCurrent: true) { playLoadedSong() }
     }
 
+    /// Back to the start of the song, or to the previous one in its first three seconds.
+    func rewind() {
+        if (audioPlayer?.currentTime ?? 0) > 3 { seek(to: 0) } else { previous() }
+    }
+
     public func play(song: Song) {
         guard let index = songQueue.firstIndex(where: {
             $0.songName == song.songName && $0.isImported == song.isImported
@@ -730,7 +732,10 @@ class AudioPlayerManager: NSObject, AVAudioPlayerDelegate {
     // MARK: Library files and transactions
 
     nonisolated static var importedMusicDirectory: URL {
-        FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        #if DEBUG
+        if SampleLibrary.isRequested { return SampleLibrary.directory }
+        #endif
+        return FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("Music", isDirectory: true)
     }
 
@@ -749,8 +754,12 @@ class AudioPlayerManager: NSObject, AVAudioPlayerDelegate {
     }
 
     static func url(for song: Song, in directory: URL) -> URL? {
-        guard song.isImported else { return bundledURL(named: song.songName) }
-        guard let url = importedURL(named: song.songName, in: directory),
+        url(named: song.songName, imported: song.isImported, in: directory)
+    }
+
+    static func url(named name: String, imported: Bool, in directory: URL = importedMusicDirectory) -> URL? {
+        guard imported else { return bundledURL(named: name) }
+        guard let url = importedURL(named: name, in: directory),
               FileManager.default.fileExists(atPath: url.path) else { return nil }
         return url
     }
