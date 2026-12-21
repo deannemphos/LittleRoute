@@ -416,6 +416,7 @@ struct LibraryImportTests {
         defer { fixture.cleanup(manager) }
         let selected = try fixture.seed("selected")
         let deleted = try fixture.seed("deleted")
+        selected.title = "A" // the queue is sorted by title; load this one first
         selected.locations = ["all"]
         deleted.locations = ["all"]
         try fixture.context.save()
@@ -423,6 +424,7 @@ struct LibraryImportTests {
             try PlaybackAudioFixture.mp3().write(to: fixture.music.appendingPathComponent("\(name).mp3"))
         }
         manager.reloadQueue(newContext: .all, shuffle: false, songs: [selected, deleted])
+        #expect(manager.currentSong?.songName == "selected")
         manager.seek(to: 3)
         let pausedTime = manager.currentTime
         #expect(abs(pausedTime - 3) < 0.05)
