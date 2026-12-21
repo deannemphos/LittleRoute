@@ -21,7 +21,6 @@ struct ContentView: View {
     @AppStorage("adaptationEnabled") private var adaptationEnabled = false
     @AppStorage("contextLocked") private var contextLocked = false
     @Environment(\.effectsEnabled) private var effectsEnabled
-    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var showDetails = false
     @State private var transportTap = 0
 
@@ -36,75 +35,11 @@ struct ContentView: View {
     }
 
     var body: some View {
-        ZStack {
-            if theme == .rally {
-                RallyPaper()
-            } else {
-                Color.clear.background(theme.background).ignoresSafeArea()
-            }
-            GeometryReader { proxy in
-                let diameter = max(112, min(300, proxy.size.width - 64, proxy.size.height - 412))
-                ScrollView {
-                    VStack(spacing: 10) {
-                        discStack(diameter: diameter)
-                        if audioManager.hasLibrarySongs {
-                            if audioManager.songQueue.isEmpty {
-                                noMatches
-                            } else {
-                                header
-                                if effectsEnabled {
-                                    AudioVisualizerView(isPlaying: !covered && !audioManager.isPaused,
-                                                        tint: theme.accent, theme: theme)
-                                }
-                                PlaybackProgressView(audioManager: audioManager, theme: theme)
-                                playbackControls
-                            }
-                        } else if !storeHealth.isDegraded {
-                            emptyState
-                        }
-                        if audioManager.isImporting {
-                            ProgressView("Importing songs", value: audioManager.importProgress)
-                                .tint(theme == .rally ? Rally.accentText : nil)
-                                .foregroundStyle(theme == .rally ? Rally.ink : Color.primary)
-                            Button("Cancel Import") { audioManager.cancelImport() }
-                                .modifier(ThemedSecondaryButton(theme: theme))
-                        }
-                        secondaryControls
-                        contextButton
-                    }
-                    .multilineTextAlignment(.center)
-                    .frame(maxWidth: 400)
-                    .padding(.horizontal, 24)
-                    .padding(.vertical, 12)
-                    .frame(maxWidth: .infinity)
-                }
-                .scrollBounceBehavior(.basedOnSize)
-            }
-            .safeAreaInset(edge: .top) { topBar }
-            .environment(\.effectsEnabled, effectsEnabled && !covered)
-            .accessibilityHidden(covered)
-            .allowsHitTesting(!covered)
-            QueueDrawerView(audioManager: audioManager, isOpen: $queueDrawerOpen)
-                .accessibilityHidden(covered && !queueDrawerOpen)
-                .allowsHitTesting(!covered || queueDrawerOpen)
-        }
-        .safeAreaInset(edge: .bottom) {
-            if storeHealth.isDegraded {
-                Label("Your library could not be opened. Importing and editing are unavailable; your saved library has not been deleted. Close and reopen LittleRoute to retry.", systemImage: "externaldrive.badge.exclamationmark")
-                    .font(.callout).padding().frame(maxWidth: .infinity, alignment: .leading)
-                    .foregroundStyle(theme == .rally ? Rally.ink : Color.primary)
-                    .background {
-                        if theme == .rally {
-                            Rectangle().fill(Rally.card)
-                                .overlay(alignment: .top) { Rectangle().fill(Rally.liveryStripe).frame(height: 4) }
-                                .ignoresSafeArea()
-                        } else {
-                            Rectangle().fill(.regularMaterial)
-                        }
-                    }
-                    .accessibilityIdentifier("libraryStoreWarning")
-                    .accessibilityHidden(covered)
-            }
+        player
+        .sensoryFeedback(.selection, trigger: covered) { _, opening in opening }
+        .preferredColorScheme(.light)
+        .sheet(isPresented: $queueDrawerOpen) {
+            QueueView(audioManager: audioManager, theme: theme)
         }
         .onChange(of: covered, initial: true) { _, covered in
             audioManager.setProgressVisible(!covered)
@@ -115,7 +50,7 @@ struct ContentView: View {
             do { try await Task.sleep(for: .seconds(60)) } catch { return }
             idle = true
         }
-        .tint(theme == .rally ? Rally.accentText : nil)
+        .tint(.black)
         .sheet(isPresented: $showLibrary) { LibraryView() }
         .sheet(isPresented: $showDetails) { details }
         .sheet(isPresented: $showSettings) {
@@ -155,218 +90,236 @@ struct ContentView: View {
         }
     }
 
-    private var queuePosition: Int? {
-        guard let current = audioManager.currentSong?.persistentModelID else { return nil }
-        return audioManager.songQueue.firstIndex { $0.persistentModelID == current }.map { $0 + 1 }
-    }
-
-    private var header: some View {
-        VStack(spacing: 6) {
-            if theme == .rally, let queuePosition {
-                RallyPlate {
-                    Text("No. \(queuePosition)").themedFont(.plate, theme: theme)
+    private var player: some View {
+        GeometryReader { proxy in
+            let side = max(150, min(460, proxy.size.width - 40, proxy.size.height - 397))
+            ScrollView {
+                VStack(spacing: 14) {
+                    topBar
+                    cover(size: side)
+                        .overlay(alignment: .bottomLeading) { contextBubble }
+                        .padding(.bottom, 10)
+                    Spacer(minLength: 0)
+                    if storeHealth.isDegraded {
+                        Text("Your library could not be opened. Importing and editing are unavailable. Your saved music has not been deleted. Reopen LittleRoute to retry.")
+                            .accessibilityIdentifier("libraryStoreWarning")
+                    } else if !audioManager.hasLibrarySongs {
+                        Text("Your music, on the move.")
+                            .font(.routeTitle).tracking(-1)
+                        Text("Add MP3s from Files, then group them by place.")
+                            .font(.subheadline.weight(.medium))
+                        Button { showFileImporter = true } label: {
+                            Label { Text("Import Music") } icon: { RouteIcon(.add, size: 18) }
+                                .font(.headline).padding(.horizontal, 24).padding(.vertical, 15)
+                                .background(.black, in: Capsule()).foregroundStyle(theme.paperColor)
+                        }
+                        .disabled(audioManager.isImporting)
+                        .accessibilityIdentifier("firstImport")
+                    } else if audioManager.songQueue.isEmpty {
+                        Text("No matches for this area").font(.title2.bold())
+                        Button("Choose Music") { showLibrary = true }.buttonStyle(.bordered)
+                    } else {
+                        track
+                        transport
+                        PlaybackProgressView(audioManager: audioManager)
+                    }
+                    if audioManager.isImporting {
+                        ProgressView("Importing songs", value: audioManager.importProgress)
+                        Button("Cancel Import") { audioManager.cancelImport() }
+                    }
+                    Spacer(minLength: 0)
+                    footer
                 }
-                .rotationEffect(.degrees(-3))
-                .accessibilityLabel("Track \(queuePosition) of \(audioManager.songQueue.count)")
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 460, minHeight: proxy.size.height - 16)
+                .padding(.horizontal, 20).padding(.vertical, 8)
+                .frame(maxWidth: .infinity)
             }
-            Text(audioManager.currentSong?.title ?? "Choose a song")
-                .themedFont(.songTitle, theme: theme)
-                .foregroundStyle(theme == .rally ? Rally.ink : Color.primary)
-                .lineLimit(2)
-                .accessibilityAddTraits(.isHeader)
-            Text(audioManager.currentSong?.artist ?? "Unknown Artist")
-                .themedFont(.songArtist, theme: theme)
-                .lineLimit(2)
-                .foregroundStyle(theme.secondaryText)
-        }
-    }
-
-    @ViewBuilder
-    private var noMatches: some View {
-        Text("No matches for this area")
-            .themedFont(theme == .rally ? .songTitle : .cardTitle, theme: theme)
-            .foregroundStyle(theme == .rally ? Rally.ink : Color.primary)
-        if theme == .rally {
-            Button("Choose Music") { showLibrary = true }.buttonStyle(RallyPillButtonStyle(isActive: true))
-        } else {
-            Button("Choose Music") { showLibrary = true }.buttonStyle(.borderedProminent)
-        }
-    }
-
-    @ViewBuilder
-    private var emptyState: some View {
-        if theme == .rally {
-            VStack(spacing: 12) {
-                Text("Your music, wherever you go.")
-                    .themedFont(.songTitle, theme: theme)
-                    .foregroundStyle(Rally.ink)
-                Text("Import MP3s from Files. Listen manually or let nearby places choose your soundtrack.")
-                    .foregroundStyle(theme.secondaryText)
-                ZStack {
-                    Image(systemName: "hand.point.down.fill").foregroundStyle(Rally.bubblegum)
-                    Image(systemName: "hand.point.down").foregroundStyle(Rally.printInk)
-                }
-                .themedFont(.emptyStateGlyph, theme: theme)
-                .rotationEffect(.degrees(-12))
-                .accessibilityHidden(true)
-                Button { showFileImporter = true } label: {
-                    Text("Import Music").themedFont(.displayHeadline, theme: theme)
-                }
-                .buttonStyle(RallyStartButtonStyle())
-                .disabled(audioManager.isImporting)
-                .accessibilityIdentifier("firstImport")
-            }
-        } else {
-            Text("Your music, wherever you go.").font(.title2.bold())
-            Text("Import MP3s from Files. Listen manually or let nearby places choose your soundtrack.")
-                .foregroundStyle(theme.secondaryText)
-            Button("Import Music") { showFileImporter = true }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.large)
-                .disabled(audioManager.isImporting)
-                .accessibilityIdentifier("firstImport")
-        }
-    }
-
-    private var showsZoneMap: Bool {
-        adaptationEnabled && !contextLocked && contextDetector.snapshot != nil && !covered
-    }
-
-    private var labelIcon: String {
-        if adaptationEnabled && contextLocked { return "lock.fill" }
-        if !adaptationEnabled || locationHandler.locationMessage != nil { return "location.slash" }
-        return audioManager.currentContext.iconName
-    }
-
-    private var labelStatus: String {
-        if !adaptationEnabled { return "Location off" }
-        if contextLocked { return "Locked to \(audioManager.currentContext.displayName)" }
-        if idle { return "Adaptation paused" }
-        if locationHandler.locationMessage != nil { return "Check location" }
-        return "Finding zones…"
-    }
-
-    private func discStack(diameter: CGFloat) -> some View {
-        Button { showExpandedMap = true } label: {
-            TurntableView(audioManager: audioManager, contextDetector: contextDetector, diameter: diameter,
-                          theme: theme, showsMap: showsZoneMap, locationHandler: locationHandler,
-                          labelIcon: labelIcon, labelStatus: labelStatus, queuePosition: queuePosition)
-                .padding(.vertical, 6)
+            .scrollBounceBehavior(.basedOnSize)
         }
         .buttonStyle(PlayerButtonStyle())
+        .foregroundStyle(.black)
+        .background(theme.paperColor.ignoresSafeArea())
+    }
+
+    private var topBar: some View {
+        HStack(spacing: 0) {
+            Text("LittleRoute")
+                .font(.routeWordmark).tracking(-1.4).lineLimit(1).minimumScaleFactor(0.6)
+                .accessibilityAddTraits(.isHeader)
+            Spacer(minLength: 4)
+            Menu {
+                Picker("Theme", selection: Binding(get: { theme }, set: { themeRaw = $0.rawValue })) {
+                    ForEach(AppTheme.allCases, id: \.self) { choice in
+                        Text(choice.rawValue).tag(choice)
+                    }
+                }
+            } label: {
+                ZStack {
+                    ForEach(Array(AppTheme.allCases.filter { $0 != theme }.enumerated()), id: \.element) { index, choice in
+                        Circle().fill(choice.paperColor)
+                            .shadow(color: .black.opacity(0.22), radius: 2, y: 1)
+                            .frame(width: 18, height: 18)
+                            .offset(x: index == 0 ? 0 : (index == 1 ? -8 : 8), y: index == 0 ? -8 : 6)
+                    }
+                }
+                .frame(width: 48, height: 44).contentShape(Rectangle())
+            }
+            .accessibilityLabel("Change theme").accessibilityValue(theme.rawValue)
+            .accessibilityIdentifier("changeTheme")
+            .sensoryFeedback(.selection, trigger: themeRaw)
+            Button { showSettings = true } label: { RouteIcon(.settings) }
+                .offset(y: 4)
+                .accessibilityLabel("Settings").accessibilityIdentifier("openSettings")
+        }
+        .font(.title3.weight(.semibold))
+    }
+
+    private func cover(size: CGFloat) -> some View {
+        let mapSize = size * 0.52
+        return Button { showExpandedMap = true } label: {
+            AlbumArtwork(song: audioManager.currentSong, size: size, theme: theme)
+                .clipShape(RoundedRectangle(cornerRadius: size * 0.34, style: .continuous))
+                .overlay {
+                    if contextDetector.snapshot != nil && !covered && !contextLocked {
+                        ZonePreview(contextDetector: contextDetector, userLocation: locationHandler.currentLocation)
+                            .frame(width: mapSize, height: mapSize)
+                            .clipShape(RoundedRectangle(cornerRadius: mapSize * 0.2))
+                            .overlay(RoundedRectangle(cornerRadius: mapSize * 0.2).strokeBorder(.white, lineWidth: 3))
+                            .shadow(color: .black.opacity(0.2), radius: 6, y: 2)
+                    } else {
+                        RouteIcon(.map, size: 26)
+                            .frame(width: 54, height: 54)
+                            .routeGlass(in: RoundedRectangle(cornerRadius: 12), tint: .white.opacity(0.7))
+                    }
+                }
+                .overlay(alignment: .bottomTrailing) {
+                    RouteIcon(.expand, size: 18)
+                        .frame(width: 42, height: 42)
+                        .routeGlass(in: Circle(), tint: .white.opacity(0.7))
+                        .rotationEffect(.degrees(9))
+                        .padding(.trailing, size * 0.035)
+                        .padding(.bottom, size * 0.12)
+                }
+        }
+        .buttonStyle(PlayerButtonStyle(pressedScale: 0.975))
         .accessibilityLabel("Expand Map")
         .accessibilityIdentifier("expandContextMap")
     }
 
-    private var playbackControls: some View {
-        HStack(spacing: 22) {
-            Button { transportTap += 1; audioManager.previous() } label: { Image(systemName: "backward.fill") }
-                .buttonStyle(transportStyle(size: 60, rallyFill: Rally.marigold, rallyGlyph: Rally.printInk, y2kTint: Y2K.purple))
-                .accessibilityLabel("Previous song")
-            Button { transportTap += 1; audioManager.musicPlayPause() } label: {
-                Image(systemName: audioManager.isPaused ? "play.fill" : "pause.fill")
+    private var contextBubble: some View {
+        Button { showDetails = true } label: {
+            Label { Text(contextSummary) } icon: {
+                RouteIcon(contextLocked && adaptationEnabled ? .lock : .location, size: 17)
             }
-            .buttonStyle(transportStyle(size: 80, rallyFill: Rally.rosso, rallyGlyph: Rally.cream, y2kTint: Y2K.pink))
-            .accessibilityLabel(audioManager.isPaused ? "Play" : "Pause")
-            Button { transportTap += 1; audioManager.skip() } label: { Image(systemName: "forward.fill") }
-                .buttonStyle(transportStyle(size: 60, rallyFill: Rally.marigold, rallyGlyph: Rally.printInk, y2kTint: Y2K.purple))
-                .accessibilityLabel("Next song")
+            .font(.subheadline.bold()).lineLimit(2)
+            .padding(.horizontal, 16).padding(.vertical, 10)
+            .routeGlass(in: Capsule(), tint: (theme == .lemon ? AppTheme.lime : .lemon).paperColor.opacity(0.84))
         }
-        .padding(.vertical, 4)
-        .disabled(audioManager.songQueue.isEmpty)
+        .accessibilityIdentifier("musicDetails")
+        .padding(.trailing, 60)
+        .offset(y: 4)
+    }
+
+    private var track: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(audioManager.currentSong?.title ?? "Choose a song")
+                .font(.routeTitle).tracking(-1.3).lineLimit(2)
+                .minimumScaleFactor(0.75).accessibilityAddTraits(.isHeader)
+            HStack {
+                Text(audioManager.currentSong?.artist ?? "Unknown Artist")
+                    .font(.headline).lineLimit(1).layoutPriority(1)
+                Spacer(minLength: 6)
+                if effectsEnabled && !audioManager.isPaused {
+                    AudioVisualizerView(isPlaying: !covered, tint: .black, height: 16)
+                        .frame(maxWidth: 105)
+                }
+            }
+            .padding(.leading, 12)
+        }
+        .multilineTextAlignment(.leading)
+    }
+
+    private var transport: some View {
+        HStack(spacing: 0) {
+            Button { audioManager.toggleShuffle() } label: {
+                RouteIcon(.shuffle).opacity(audioManager.isShuffled ? 1 : 0.5)
+            }
+            .accessibilityLabel("Shuffle").accessibilityValue(audioManager.isShuffled ? "On" : "Off")
+            .sensoryFeedback(.selection, trigger: audioManager.isShuffled)
+            .offset(y: 12)
+            Spacer()
+            Button { transportTap += 1; audioManager.previous() } label: {
+                RouteIcon(.previous, size: 31)
+                    .frame(width: 52, height: 52).routeGlass(in: Circle())
+            }.accessibilityLabel("Previous song")
+            Spacer()
+            Button { transportTap += 1; audioManager.musicPlayPause() } label: {
+                RouteIcon(audioManager.isPaused ? .play : .pause, size: 36)
+                    .foregroundStyle(theme.paperColor)
+                    .frame(width: 74, height: 74).background(.black, in: Circle())
+            }.accessibilityLabel(audioManager.isPaused ? "Play" : "Pause")
+                .offset(y: -6)
+            Spacer()
+            Button { transportTap += 1; audioManager.skip() } label: {
+                RouteIcon(.next, size: 31)
+                    .frame(width: 52, height: 52).routeGlass(in: Circle())
+            }.accessibilityLabel("Next song")
+            Spacer()
+            Button { audioManager.cycleRepeatMode() } label: {
+                RouteIcon(audioManager.repeatLabel == "Repeat One" ? .loopOne : .loop)
+                    .opacity(audioManager.repeatLabel == "Repeat Off" ? 0.5 : 1)
+            }
+            .accessibilityLabel(audioManager.repeatLabel)
+            .sensoryFeedback(.selection, trigger: audioManager.repeatLabel)
+            .offset(y: 12)
+        }
+        .font(.title3.bold())
         .sensoryFeedback(.impact(weight: .light), trigger: transportTap)
     }
 
-    private func transportStyle(size: CGFloat, rallyFill: Color, rallyGlyph: Color, y2kTint: Color) -> AnyButtonStyle {
-        guard theme == .rally else { return AnyButtonStyle(ThemedRoundButtonStyle(theme: theme, size: size, tint: y2kTint)) }
-        return AnyButtonStyle(RallyDiscButtonStyle(size: size, fill: rallyFill, glyph: rallyGlyph))
-    }
-
-    @ViewBuilder
-    private var secondaryControls: some View {
-        if theme == .rally {
-            rallySecondaryControls
-        } else {
-            classicSecondaryControls
-        }
-    }
-
-    private var classicSecondaryControls: some View {
-        HStack(spacing: 22) {
-            if !audioManager.songQueue.isEmpty {
-                Button { audioManager.toggleShuffle() } label: {
-                    Image(systemName: "shuffle")
-                        .frame(width: 44, height: 44)
-                        .background(.primary.opacity(audioManager.isShuffled ? 0.14 : 0), in: Circle())
-                }
-                .accessibilityLabel("Shuffle")
-                .accessibilityValue(audioManager.isShuffled ? "On" : "Off")
-                .sensoryFeedback(.selection, trigger: audioManager.isShuffled)
+    private var footer: some View {
+        HStack(spacing: 8) {
+            Button { showLibrary = true } label: {
+                footerLabel("Library", icon: .library)
             }
-            Button { queueDrawerOpen = true } label: { Label("Queue", systemImage: "list.bullet") }
-                .accessibilityIdentifier("openQueue")
-            if !audioManager.songQueue.isEmpty {
-                Button { audioManager.cycleRepeatMode() } label: {
-                    Image(systemName: repeatSymbol)
-                        .opacity(audioManager.repeatLabel == "Repeat Off" ? 0.5 : 1)
-                }
-                .accessibilityLabel(audioManager.repeatLabel)
-                .sensoryFeedback(.selection, trigger: audioManager.repeatLabel)
+                .accessibilityLabel("Music library").accessibilityIdentifier("openLibrary")
+            Button { showFileImporter = true } label: {
+                RouteIcon(.add, size: 16)
+                    .frame(width: 32, height: 32)
+                    .background(.black, in: Circle()).foregroundStyle(theme.paperColor)
             }
-        }
-        .buttonStyle(PlayerButtonStyle())
-    }
-
-    private var rallySecondaryControls: some View {
-        let hasQueue = !audioManager.songQueue.isEmpty
-        let repeatOn = audioManager.repeatLabel != "Repeat Off"
-        return ViewThatFits(in: .horizontal) {
-            rallyPills(hasQueue: hasQueue, repeatOn: repeatOn, showsText: true)
-            rallyPills(hasQueue: hasQueue, repeatOn: repeatOn, showsText: false)
-        }
-    }
-
-    private func rallyPills(hasQueue: Bool, repeatOn: Bool, showsText: Bool) -> some View {
-        HStack(spacing: 12) {
-            if hasQueue {
-                Button { audioManager.toggleShuffle() } label: {
-                    pillLabel("Shuffle", symbol: "shuffle", showsText: showsText)
-                }
-                .buttonStyle(RallyPillButtonStyle(isActive: audioManager.isShuffled))
-                .accessibilityLabel("Shuffle")
-                .accessibilityValue(audioManager.isShuffled ? "On" : "Off")
-                .sensoryFeedback(.selection, trigger: audioManager.isShuffled)
-            }
+            .offset(y: -5)
+            .accessibilityLabel("Import songs")
+            .disabled(storeHealth.isDegraded || audioManager.isImporting)
             Button { queueDrawerOpen = true } label: {
-                pillLabel("Queue", symbol: "list.bullet", showsText: showsText)
+                footerLabel("Queue", icon: .queue)
             }
-            .buttonStyle(RallyPillButtonStyle())
-            .accessibilityLabel("Queue")
-            .accessibilityIdentifier("openQueue")
-            if hasQueue {
-                Button { audioManager.cycleRepeatMode() } label: {
-                    pillLabel(audioManager.repeatLabel == "Repeat One" ? "Repeat 1" : "Repeat",
-                              symbol: repeatSymbol, showsText: showsText)
-                }
-                .buttonStyle(RallyPillButtonStyle(isActive: repeatOn))
-                .accessibilityLabel(audioManager.repeatLabel)
-                .sensoryFeedback(.selection, trigger: audioManager.repeatLabel)
-            }
+                .accessibilityLabel("Queue").accessibilityIdentifier("openQueue")
         }
-        .fixedSize()
+        .buttonStyle(PlayerButtonStyle(pressedScale: 0.95))
     }
 
-    @ViewBuilder
-    private func pillLabel(_ title: String, symbol: String, showsText: Bool) -> some View {
-        if showsText {
-            Label(title.uppercased(), systemImage: symbol)
-        } else {
-            Image(systemName: symbol)
+    private func footerLabel(_ title: LocalizedStringKey, icon: RouteIcon.Mark) -> some View {
+        let badge = RouteIcon(icon, size: 17)
+            .foregroundStyle(theme.paperColor)
+            .frame(width: 32, height: 32)
+            .background(.black, in: Circle())
+        let text = Text(title).font(.custom("Syne-Bold", size: 16, relativeTo: .headline))
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 6) {
+                if icon == .library { badge }
+                text.fixedSize()
+                if icon == .queue { badge }
+            }
+            VStack(spacing: 4) {
+                badge
+                text
+            }
         }
-    }
-
-    private var repeatSymbol: String {
-        audioManager.repeatLabel == "Repeat One" ? "repeat.1" : "repeat"
+        .padding(6)
+        .frame(maxWidth: .infinity, minHeight: 44)
+        .routeGlass(in: Capsule())
     }
 
     private var contextSummary: String {
@@ -378,56 +331,6 @@ struct ContentView: View {
         if let candidate = contextDetector.candidateContext { return "Entering \(candidate.displayName)…" }
         if audioManager.queueSource == .all { return "Using fallback music" }
         return audioManager.currentContext.displayName
-    }
-
-    private var contextSymbol: String {
-        contextLocked && adaptationEnabled ? "lock.fill" : "location"
-    }
-
-    @ViewBuilder
-    private var contextButton: some View {
-        if theme == .rally {
-            Button { showDetails = true } label: {
-                HStack(spacing: 10) {
-                    RallyPlate {
-                        Image(systemName: contextSymbol).themedFont(.controlGlyph, theme: theme)
-                    }
-                    .accessibilityHidden(true)
-                    Text(contextSummary)
-                        .themedFont(.contextLabel, theme: theme)
-                        .foregroundStyle(Rally.ink)
-                        .multilineTextAlignment(.leading)
-                    Spacer(minLength: 4)
-                    Image(systemName: "chevron.up")
-                        .themedFont(.disclosureGlyph, theme: theme)
-                        .foregroundStyle(Rally.ink)
-                        .accessibilityHidden(true)
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
-                .frame(maxWidth: .infinity, minHeight: 52)
-                .rallyMisprint(RoundedRectangle(cornerRadius: 10), fill: Rally.dune)
-                .overlay(alignment: .top) {
-                    Rectangle().fill(Rally.liveryStripe).frame(height: 4).padding(.horizontal, 14).offset(y: 2.5)
-                        .accessibilityHidden(true)
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(PlayerButtonStyle())
-            .accessibilityLabel(contextSummary)
-            .accessibilityIdentifier("musicDetails")
-            .padding(.top, 6)
-        } else {
-            Button { showDetails = true } label: {
-                HStack {
-                    Label(contextSummary, systemImage: contextSymbol)
-                    Image(systemName: "chevron.up").font(.caption).accessibilityHidden(true)
-                }
-            }
-            .font(.subheadline)
-            .buttonStyle(PlayerButtonStyle())
-            .accessibilityIdentifier("musicDetails")
-        }
     }
 
     private var details: some View {
@@ -456,9 +359,9 @@ struct ContentView: View {
                     }
                     LabeledContent("Songs in queue", value: audioManager.songQueue.count.formatted())
                 }
-                .rallyRows(theme)
+                .paperRows(theme)
             }
-            .rallyForm(theme)
+            .paperForm(theme)
             .navigationTitle("Why This Music?")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { Button("Done") { showDetails = false } }
@@ -466,119 +369,4 @@ struct ContentView: View {
         .presentationDetents([.medium, .large])
     }
 
-    @ViewBuilder
-    private var topBar: some View {
-        if theme == .rally {
-            rallyTopBar
-        } else {
-            classicTopBar
-        }
-    }
-
-    private var classicTopBar: some View {
-        HStack {
-            libraryButton
-            importButton
-            Spacer()
-            Text("LittleRoute").font(.headline).foregroundStyle(theme.titleStyle)
-                .lineLimit(1).minimumScaleFactor(0.75)
-            Spacer()
-            settingsButton
-        }
-        .buttonStyle(PlayerButtonStyle())
-        .padding(.horizontal)
-        .background(.regularMaterial)
-    }
-
-    private var rallyTopBar: some View {
-        HStack(spacing: 10) {
-            libraryButton
-            importButton
-            Spacer(minLength: 4)
-            VStack(spacing: 2) {
-                Text("LittleRoute")
-                    .themedFont(.wordmark, theme: theme)
-                    .foregroundStyle(Rally.rosso)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.5)
-                    .rallyMisprintText()
-                Rectangle().fill(Rally.liveryStripe)
-                    .frame(height: 5)
-                    .overlay(Rectangle().strokeBorder(Rally.ink, lineWidth: 1))
-                    .accessibilityHidden(true)
-            }
-            .fixedSize(horizontal: false, vertical: true)
-            .accessibilityElement(children: .combine)
-            .accessibilityAddTraits(.isHeader)
-            Spacer(minLength: 4)
-            settingsButton
-        }
-        .buttonStyle(RallyBadgeButtonStyle())
-        .padding(.horizontal)
-        .padding(.vertical, 6)
-    }
-
-    private var libraryButton: some View {
-        Button { showLibrary = true } label: {
-            Image(systemName: "music.note.list")
-        }
-        .accessibilityLabel("Music library")
-        .accessibilityIdentifier("openLibrary")
-    }
-
-    private var importButton: some View {
-        Button { showFileImporter = true } label: {
-            Image(systemName: "plus")
-        }
-        .accessibilityLabel("Import songs")
-        .disabled(storeHealth.isDegraded || audioManager.isImporting)
-    }
-
-    private var settingsButton: some View {
-        Button { showSettings = true } label: {
-            Image(systemName: "gearshape")
-        }
-        .accessibilityLabel("Settings")
-        .accessibilityIdentifier("openSettings")
-    }
-}
-
-struct AnyButtonStyle: ButtonStyle {
-    private let make: (Configuration) -> AnyView
-
-    init<S: ButtonStyle>(_ style: S) {
-        make = { AnyView(style.makeBody(configuration: $0)) }
-    }
-
-    func makeBody(configuration: Configuration) -> some View { make(configuration) }
-}
-
-private struct ThemedSecondaryButton: ViewModifier {
-    let theme: AppTheme
-
-    func body(content: Content) -> some View {
-        if theme == .rally {
-            content.buttonStyle(RallyPillButtonStyle())
-        } else {
-            content
-        }
-    }
-}
-
-private struct RallyStartButtonStyle: ButtonStyle {
-    @Environment(\.isEnabled) private var isEnabled
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .foregroundStyle(Rally.cream)
-            .multilineTextAlignment(.center)
-            .padding(.horizontal, 28)
-            .padding(.vertical, 14)
-            .frame(minHeight: 44)
-            .rallyMisprint(RoundedRectangle(cornerRadius: 14), fill: Rally.rosso, outline: 3,
-                           registration: configuration.isPressed ? 0.3 : 1.4)
-            .opacity(isEnabled ? 1 : 0.5)
-            .contentShape(Rectangle())
-            .modifier(RallySquash(pressed: configuration.isPressed))
-    }
 }

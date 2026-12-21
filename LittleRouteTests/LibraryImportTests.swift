@@ -76,6 +76,23 @@ struct LibraryImportTests {
         #expect(duration.seconds > 7.9 && duration.seconds < 8.1)
     }
 
+    @Test func albumIndexUsesAlbumArtistAndHandlesMissingTags() async throws {
+        let fixture = try ImportFixture()
+        let manager = fixture.manager()
+        defer { fixture.cleanup(manager) }
+        let plain = try fixture.source("plain.mp3")
+        #expect(try await AlbumIndex.album(at: plain) == .unknown)
+        var frames = Data()
+        for (key, value) in [("TALB", "Day Trip"), ("TPE1", "Solo"), ("TPE2", "Collective")] {
+            frames.append(contentsOf: key.utf8)
+            frames.append(contentsOf: [0, 0, 0, UInt8(value.utf8.count + 1), 0, 0, 0])
+            frames.append(contentsOf: value.utf8)
+        }
+        let header = Data([73, 68, 51, 3, 0, 0, 0, 0, 0, UInt8(frames.count)])
+        let tagged = try fixture.source("tagged.mp3", data: header + frames + PlaybackAudioFixture.mp3())
+        #expect(try await AlbumIndex.album(at: tagged) == LibraryAlbum(title: "Day Trip", artist: "Collective"))
+    }
+
     @Test func importsValidAudioAndPreservesEmbeddedMP3InBasename() async throws {
         let fixture = try ImportFixture()
         let manager = fixture.manager()

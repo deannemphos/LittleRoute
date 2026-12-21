@@ -2,7 +2,6 @@ import SwiftUI
 
 struct PlaybackProgressView: View {
     let audioManager: AudioPlayerManager
-    var theme: AppTheme = .defaultTheme
     @State private var isSeeking = false
     @State private var proposedTime: TimeInterval = 0
 
@@ -12,14 +11,8 @@ struct PlaybackProgressView: View {
             set: { proposedTime = $0 }
         )
         let range = 0...max(0.1, audioManager.songLength)
-        VStack(spacing: 2) {
-            Group {
-                if theme == .rally {
-                    RallyScrubber(value: position, range: range, onEditingChanged: editingChanged)
-                } else {
-                    Slider(value: position, in: range, onEditingChanged: editingChanged)
-                }
-            }
+        VStack(spacing: -9) {
+            Scrubber(value: position, range: range, onEditingChanged: editingChanged)
             .disabled(audioManager.songLength <= 0)
             .accessibilityLabel("Playback position")
             .accessibilityIdentifier("playbackPosition")
@@ -28,10 +21,9 @@ struct PlaybackProgressView: View {
                 Spacer()
                 Text(Duration.seconds(audioManager.songLength).formatted(.time(pattern: .minuteSecond)))
             }
-            .font(.caption.monospacedDigit())
-            .foregroundStyle(theme == .rally ? Rally.inkSoft : .primary)
+            .font(.caption.bold().monospacedDigit())
+            .allowsHitTesting(false)
         }
-        .padding(.top, 12)
         .onChange(of: audioManager.currentSong?.songName) { _, _ in isSeeking = false }
     }
 
@@ -42,7 +34,7 @@ struct PlaybackProgressView: View {
     }
 }
 
-private struct RallyScrubber: View {
+private struct Scrubber: View {
     @Binding var value: TimeInterval
     let range: ClosedRange<TimeInterval>
     let onEditingChanged: (Bool) -> Void
@@ -58,21 +50,11 @@ private struct RallyScrubber: View {
 
     var body: some View {
         GeometryReader { proxy in
-            let thumb: CGFloat = 24
-            let usable = max(1, proxy.size.width - thumb)
+            let usable = max(1, proxy.size.width)
             ZStack(alignment: .leading) {
-                Capsule().fill(Rally.card)
-                    .frame(height: 10)
-                Capsule().fill(Rally.liveryStripe)
-                    .frame(width: thumb / 2 + usable * fraction, height: 10)
-                Capsule().strokeBorder(Rally.ink, lineWidth: 2)
-                    .frame(height: 10)
-                RallyStar()
-                    .fill(Rally.marigold)
-                    .overlay(RallyStar().stroke(Rally.printInk, lineWidth: 2))
-                    .frame(width: thumb, height: thumb)
-                    .scaleEffect(isDragging ? 1.25 : 1)
-                    .offset(x: usable * fraction)
+                Rectangle().fill(.black.opacity(0.2)).frame(height: isDragging ? 10 : 6)
+                Rectangle().fill(.black)
+                    .frame(width: usable * fraction, height: isDragging ? 10 : 6)
             }
             .frame(maxHeight: .infinity)
             .contentShape(Rectangle())
@@ -84,11 +66,11 @@ private struct RallyScrubber: View {
                             isDragging = true
                             onEditingChanged(true)
                         }
-                        value = position(at: drag.location.x - thumb / 2, usable: usable)
+                        value = position(at: drag.location.x, usable: usable)
                     }
                     .onEnded { drag in
                         guard isDragging else { return }
-                        value = position(at: drag.location.x - thumb / 2, usable: usable)
+                        value = position(at: drag.location.x, usable: usable)
                         isDragging = false
                         onEditingChanged(false)
                     }

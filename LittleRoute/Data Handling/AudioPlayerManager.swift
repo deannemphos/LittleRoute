@@ -734,7 +734,7 @@ class AudioPlayerManager: NSObject, AVAudioPlayerDelegate {
             .appendingPathComponent("Music", isDirectory: true)
     }
 
-    nonisolated private static func importedURL(named name: String, in directory: URL) -> URL? {
+    nonisolated static func importedURL(named name: String, in directory: URL) -> URL? {
         guard !name.isEmpty, name != ".", name != "..",
               !name.contains("/"), !name.contains("\\"), !name.contains("\0") else { return nil }
         return directory.appendingPathComponent("\(name).mp3")

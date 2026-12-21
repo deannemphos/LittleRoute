@@ -6,7 +6,6 @@ struct AudioVisualizerView: View {
     let isPlaying: Bool
     var tint: Color
     var height: CGFloat = 36
-    var theme: AppTheme = .defaultTheme
 
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -20,11 +19,7 @@ struct AudioVisualizerView: View {
     var body: some View {
         let levels = isActive ? graph.levels : Spectrum.silence
         Canvas { context, size in
-            if theme == .rally {
-                drawBlocks(levels, in: &context, size: size)
-            } else {
-                drawBars(levels, in: &context, size: size)
-            }
+            drawBars(levels, in: &context, size: size)
         }
         .frame(height: height)
         .accessibilityHidden(true)
@@ -51,22 +46,4 @@ struct AudioVisualizerView: View {
         context.fill(bars, with: .color(tint))
     }
 
-    private func drawBlocks(_ levels: [Float], in context: inout GraphicsContext, size: CGSize) {
-        let spacing: CGFloat = 4
-        let stride = (size.width + spacing) / CGFloat(levels.count)
-        let width = max(0, stride - spacing)
-        var warm = Path()
-        var hot = Path()
-        for (index, level) in levels.enumerated() {
-            let height = 5 + (size.height - 6) * CGFloat(level)
-            let rect = CGRect(x: CGFloat(index) * stride, y: size.height - height - 1, width: width, height: height)
-            let block = Path(roundedRect: rect, cornerRadius: 2)
-            if index.isMultiple(of: 2) { warm.addPath(block) } else { hot.addPath(block) }
-        }
-        context.fill(warm, with: .color(Rally.marigold))
-        context.fill(hot, with: .color(Rally.rosso))
-        var outlines = warm
-        outlines.addPath(hot)
-        context.stroke(outlines, with: .color(Rally.ink), lineWidth: 1.5)
-    }
 }

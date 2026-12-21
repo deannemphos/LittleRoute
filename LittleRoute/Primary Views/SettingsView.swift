@@ -4,7 +4,6 @@ import MapKit
 struct SettingsView: View {
     let contextDetector: ContextDetector
     let locationHandler: LocationHandler
-    @AppStorage(AppTheme.storageKey) private var themeRaw = AppTheme.defaultTheme.rawValue
 
     var body: some View {
         TabView {
@@ -13,7 +12,7 @@ struct SettingsView: View {
             CustomPlacesView(contextDetector: contextDetector, locationHandler: locationHandler)
                 .tabItem { Label("Places", systemImage: "mappin.and.ellipse") }
         }
-        .tint(AppTheme.current(from: themeRaw) == .rally ? Rally.accentText : nil)
+        .tint(.black)
     }
 }
 
@@ -39,7 +38,7 @@ private struct PlaybackSettingsView: View {
             Form {
                 Section {
                     Picker("Theme", selection: Binding(get: { theme }, set: { themeRaw = $0.rawValue })) {
-                        ForEach(AppTheme.selectable, id: \.self) { Text($0.rawValue).tag($0) }
+                        ForEach(AppTheme.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                     }
                     .sensoryFeedback(.selection, trigger: themeRaw)
                     Menu {
@@ -58,7 +57,7 @@ private struct PlaybackSettingsView: View {
                     }
                     .sensoryFeedback(.selection, trigger: player.sleepTimerEnd)
                 }
-                .rallyRows(theme)
+                .paperRows(theme)
                 Section {
                     ForEach(graph.gains.indices, id: \.self) { band in
                         bandRow(band)
@@ -66,24 +65,24 @@ private struct PlaybackSettingsView: View {
                     Button("Reset Equalizer") { graph.resetGains() }
                         .disabled(graph.gains.allSatisfy { $0 == 0 })
                 } header: {
-                    RallyDecalHeader("Equalizer", theme: theme)
+                    Text("Equalizer").font(.headline)
                 } footer: {
                     Text("Applies to everything LittleRoute plays.")
                 }
-                .rallyRows(theme)
+                .paperRows(theme)
                 adaptation
-                    .rallyRows(theme)
+                    .paperRows(theme)
                 Section {
                     Toggle("Low Energy", isOn: $lowEnergy)
                 } footer: {
                     Text(lowPower ? "Low Power Mode is on, so LittleRoute is already saving energy."
                          : "Reduce activity to save battery. This also happens automatically in Low Power Mode.")
                 }
-                .rallyRows(theme)
-                StorageSection(theme: theme)
-                    .rallyRows(theme)
+                .paperRows(theme)
+                StorageSection()
+                    .paperRows(theme)
             }
-            .rallyForm(theme)
+            .paperForm(theme)
             .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange)) { _ in
                 lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
             }
@@ -123,7 +122,7 @@ private struct PlaybackSettingsView: View {
                 }
             }
         } header: {
-            RallyDecalHeader("Automatic Playback", theme: theme)
+            Text("Automatic Playback").font(.headline)
         } footer: {
             if !adaptationEnabled {
                 Text("Choose music manually, or allow LittleRoute to use your location to match music to nearby places.")
@@ -153,7 +152,6 @@ private struct PlaybackSettingsView: View {
 }
 
 private struct StorageSection: View {
-    let theme: AppTheme
     @State private var summary = "Calculating…"
     @State private var showLibrary = false
 
@@ -162,7 +160,7 @@ private struct StorageSection: View {
             LabeledContent("Imported Music", value: summary)
             Button("Manage Music") { showLibrary = true }
         } header: {
-            RallyDecalHeader("Storage", theme: theme)
+            Text("Storage").font(.headline)
         }
         .sheet(isPresented: $showLibrary) { LibraryView() }
         .task(id: showLibrary || AudioPlayerManager.shared.isImporting) {
@@ -225,10 +223,10 @@ private struct CustomPlacesView: View {
                             pendingDeletion = place
                         }
                     }
-                    .rallyRows(theme)
+                    .paperRows(theme)
                 }
             }
-            .rallyForm(theme)
+            .paperForm(theme)
             .overlay {
                 if contextDetector.customPlaces.isEmpty {
                     ContentUnavailableView("No Custom Places", systemImage: "mappin.slash",
@@ -302,9 +300,9 @@ private struct PlaceEditor: View {
                         }
                     }
                 }
-                .rallyRows(theme)
+                .paperRows(theme)
                 Stepper("Radius: \(Int(radius)) m", value: $radius, in: CustomPlace.radiusRange, step: 25)
-                    .rallyRows(theme)
+                    .paperRows(theme)
                 Section {
                     MapReader { proxy in
                         Map(position: $position) {
@@ -312,7 +310,7 @@ private struct PlaceEditor: View {
                             if let coordinate {
                                 Marker(name.isEmpty ? "New place" : name, coordinate: coordinate)
                                 MapCircle(center: coordinate, radius: radius)
-                                    .foregroundStyle((theme == .rally ? context.rallyTint : Color.accentColor).opacity(0.3))
+                                    .foregroundStyle(context.tintColor.opacity(0.3))
                             }
                         }
                         .onTapGesture { point in
@@ -329,9 +327,9 @@ private struct PlaceEditor: View {
                 } footer: {
                     Text("Tap the map to move the pin. Music changes after you have been inside the circle for a little while.")
                 }
-                .rallyRows(theme)
+                .paperRows(theme)
             }
-            .rallyForm(theme)
+            .paperForm(theme)
             .navigationTitle(original == nil ? "Add Place" : "Edit Place")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
