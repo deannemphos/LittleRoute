@@ -849,7 +849,7 @@ struct SongContextTagTests {
         let contexts: [MusicContext] = [
             .all, .gym, .restaurant, .store, .park, .home, .work,
             .street, .driving, .beach, .mountain, .city, .town, .water,
-            .rainy, .snowy, .traveling
+            .rainy, .snowy, .traveling, .nightlife
         ]
         for context in contexts { #expect(MusicContext(storageKey: context.storageKey) == context) }
         #expect(Set(contexts.map(\.storageKey)).count == contexts.count)

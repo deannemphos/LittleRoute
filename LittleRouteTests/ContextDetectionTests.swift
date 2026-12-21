@@ -19,6 +19,7 @@ struct ContextClassifierTests {
         #expect(ContextClassifier.context(for: .restaurant) == .restaurant)
         #expect(ContextClassifier.context(for: .park) == .park)
         #expect(ContextClassifier.context(for: .airport) == .city)
+        #expect(ContextClassifier.context(for: .nightlife) == .nightlife)
     }
 
     @Test func unmappedCategoryReturnsNil() {
@@ -49,6 +50,20 @@ struct ContextClassifierTests {
 
         #expect(evaluation.context == .park)
         #expect(evaluation.scores[.park, default: 0] > evaluation.scores[.restaurant, default: 0])
+    }
+
+    @Test func nightlifeBeatsItsNeighborsOnlyUpClose() {
+        let user = CLLocation(latitude: 0, longitude: 0)
+        let restaurant = mapItem(category: .restaurant, metersEast: 10)
+        let hotel = mapItem(category: .hotel, metersEast: 60)
+
+        let atTheDoor = ContextClassifier.evaluate(
+            places: [mapItem(category: .nightlife, metersEast: 10), restaurant, hotel], userLocation: user)
+        #expect(atTheDoor.context == .nightlife)
+
+        let downTheStreet = ContextClassifier.evaluate(
+            places: [mapItem(category: .nightlife, metersEast: 70), restaurant, hotel], userLocation: user)
+        #expect(downTheStreet.context == .city)
     }
 
     @Test func placesOutsideEffectiveRadiusRemainVisibleButDoNotScore() {

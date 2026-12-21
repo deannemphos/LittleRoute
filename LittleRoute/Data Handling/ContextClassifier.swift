@@ -170,6 +170,8 @@ struct ContextClassifier {
         .store: Profile(effectiveRadius: 90, specificity: 0.80, debt: 0.0),
         .park: Profile(effectiveRadius: 600, specificity: 1.20, debt: 0.0),
         .city: Profile(effectiveRadius: 400, specificity: 0.90, debt: 0.0),
+        // Compact like a restaurant, but outranks the ones it usually sits among.
+        .nightlife: Profile(effectiveRadius: 80, specificity: 1.00, debt: 0.0),
     ]
 
     // How far out the POI search has to reach: far enough that the widest
@@ -211,9 +213,10 @@ struct ContextClassifier {
         for category in [MKPointOfInterestCategory.park, .nationalPark, .campground, .rvPark, .amusementPark, .fairground, .nationalMonument] {
             map[category] = .park
         }
-        for category in [MKPointOfInterestCategory.airport, .conventionCenter, .publicTransport, .hotel, .movieTheater, .musicVenue, .nightlife, .theater, .museum, .library, .university, .school, .planetarium, .zoo, .aquarium, .landmark] {
+        for category in [MKPointOfInterestCategory.airport, .conventionCenter, .publicTransport, .hotel, .movieTheater, .musicVenue, .theater, .museum, .library, .university, .school, .planetarium, .zoo, .aquarium, .landmark] {
             map[category] = .city
         }
+        map[.nightlife] = .nightlife
 
         return map
     }()

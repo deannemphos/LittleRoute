@@ -765,7 +765,7 @@ private struct TagEditor: View {
                 Text("✓ applies to all selected songs. Tap a partial tag (−) to add it to all, or a checked tag to remove it from all.")
                     .font(.footnote)
             }
-            tagGroup("Automatic places", [.beach, .gym, .restaurant, .store, .park, .city])
+            tagGroup("Automatic places", [.beach, .gym, .restaurant, .store, .park, .city, .nightlife])
             tagGroup("Weather and travel", [.rainy, .snowy, .traveling])
             tagGroup("Custom places and manual tags", [.home, .work, .street, .mountain, .town, .water, .driving])
             tagGroup("When no songs match the current context", [.all])
