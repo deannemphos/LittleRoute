@@ -26,6 +26,7 @@ struct ContentView: View {
         RouteStack(path: $path) { screen.toolbarVisibility(.hidden, for: .navigationBar) }
             .sensoryFeedback(.selection, trigger: covered) { _, opening in opening }
             .onChange(of: covered, initial: true) { _, covered in audio.setProgressVisible(!covered) }
+            .onChange(of: audio.importSession?.isFinished) { showFirstResults() }
             .task(id: canIdle) {
                 idle = false
                 guard canIdle else { return }
@@ -44,6 +45,13 @@ struct ContentView: View {
             }
     }
 
+    /// The first import ends on its results. Later ones wait in the library's bar.
+    private func showFirstResults() {
+        guard let session = audio.importSession, session.isFirst, session.isFinished,
+              path.isEmpty, !showSettings else { return }
+        path = session.added.isEmpty ? [.imported] : [.library, .imported]
+    }
+
     private func clearProblem() {
         audio.clearPlaybackError()
         audio.clearLibraryProblem()
@@ -57,6 +65,8 @@ struct ContentView: View {
                 .accessibilityIdentifier("libraryStoreWarning")
         } else if audio.hasLibrarySongs {
             player
+        } else if let session = audio.importSession, !session.isFinished {
+            ImportScreen(session: session, onStop: audio.cancelImport)
         } else {
             WelcomeScreen { showSettings = true }
         }

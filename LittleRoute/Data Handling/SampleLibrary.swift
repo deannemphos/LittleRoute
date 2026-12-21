@@ -2,11 +2,18 @@
 import Foundation
 import SwiftData
 
-/// `--ui-testing --sample-library [--context beach] [--playing]`: the design's sample songs with
-/// silent audio, in a temporary store, for screenshots and UI tests.
+/// The design's sample songs with silent audio, in a temporary store, for screenshots and UI tests.
+///
+/// `--ui-testing --sample-library [--context beach] [--playing]` starts with a library.
+/// `--ui-testing --sample-import` imports a few files at launch, with or without one.
 enum SampleLibrary {
-    static let isRequested = PlaybackCoordinator.isTesting
-        && ProcessInfo.processInfo.arguments.contains("--sample-library")
+    private static func has(_ argument: String) -> Bool {
+        PlaybackCoordinator.isTesting && ProcessInfo.processInfo.arguments.contains(argument)
+    }
+
+    static let hasLibrary = has("--sample-library")
+    static let hasImport = has("--sample-import")
+    static let isRequested = hasLibrary || hasImport
 
     static var requestedContext: MusicContext? {
         let arguments = ProcessInfo.processInfo.arguments
@@ -48,8 +55,29 @@ enum SampleLibrary {
     }
 
     @MainActor
+    static func importFiles(into modelContext: ModelContext, audio: AudioPlayerManager) async {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("SampleImports", isDirectory: true)
+        let titles = hasLibrary ? ["Low Cloud Hotel", "Third Encore", "Salt on the Dash", "Window Seat", "Slow Ferry"]
+            : samples.map(\.title)
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let songs = titles.map { folder.appendingPathComponent("\($0).mp3") }
+            for song in songs { try silence(seconds: 180).write(to: song) }
+            let other = folder.appendingPathComponent("Harbour demo.wav")
+            try Data().write(to: other)
+            await audio.importSongs(from: [other] + songs, modelContext: modelContext)
+        } catch {
+            assertionFailure("Sample import: \(error)")
+        }
+    }
+
+    @MainActor
     static func install(in modelContext: ModelContext, audio: AudioPlayerManager) {
         do {
+            if hasImport, FileManager.default.fileExists(atPath: directory.path) {
+                try FileManager.default.removeItem(at: directory)
+            }
+            guard hasLibrary else { return }
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             let songs = try samples.map { sample in
                 let file = directory.appendingPathComponent("\(sample.title).mp3")

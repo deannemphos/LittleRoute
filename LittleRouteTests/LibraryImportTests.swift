@@ -110,7 +110,7 @@ struct LibraryImportTests {
         #expect(manager.songLength > 0)
         #expect(manager.isPaused)
         #expect(!manager.isImporting)
-        #expect(manager.importProgress == 1)
+        #expect(manager.importSession?.progress == 1)
         #expect(manager.importReport?.contains("1 imported") == true)
         #expect(manager.importReport?.contains("0 failed") == true)
     }
@@ -317,7 +317,7 @@ struct LibraryImportTests {
         #expect(try fixture.storedSongs().count == 1)
         #expect(manager.importReport?.contains("1 duplicates skipped") == true)
         #expect(!manager.isImporting)
-        #expect(manager.importProgress == 1)
+        #expect(manager.importSession?.progress == 1)
     }
 
     @Test func caseCollisionDoesNotCreateTwoRecordsForOneFile() async throws {
@@ -345,7 +345,7 @@ struct LibraryImportTests {
         #expect(report.contains("Rename the file"))
         #expect(report.split(separator: "\n").count <= 7)
         #expect(try fixture.storedSongs().map(\.songName) == ["track"])
-        #expect(manager.lastImportedNames == ["track"])
+        #expect(manager.importSession?.added.map(\.name) == ["track"])
     }
 
     @Test func cancellationFinishesCurrentCommitAndAllowsRetry() async throws {
@@ -359,16 +359,16 @@ struct LibraryImportTests {
         await manager.importSongs(from: [first, next], modelContext: fixture.context)
         cancel = nil
         #expect(!manager.isImporting)
-        #expect(manager.importProgress == 0.5)
+        #expect(manager.importSession?.progress == 0.5)
         #expect(manager.importReport?.contains("cancelled") == true)
-        #expect(manager.lastImportedNames == ["first"])
+        #expect(manager.importSession?.added.map(\.name) == ["first"])
         #expect(manager.songQueue.map(\.songName) == ["first"])
         #expect(try fixture.storedSongs().map(\.songName) == ["first"])
         #expect(try FileManager.default.contentsOfDirectory(atPath: fixture.music.path) == ["first.mp3"])
 
         await manager.importSongs(from: [next], modelContext: fixture.context)
-        #expect(manager.lastImportedNames == ["next"])
-        #expect(manager.importProgress == 1)
+        #expect(manager.importSession?.added.map(\.name) == ["next"])
+        #expect(manager.importSession?.progress == 1)
         #expect(try fixture.storedSongs().count == 2)
     }
 
@@ -455,5 +455,91 @@ struct LibraryImportTests {
         #expect(!manager.deleteImportedSong(bundled, modelContext: fixture.context))
         #expect(try fixture.storedSongs().count == 1)
         #expect(manager.importReport?.contains("Only imported songs") == true)
+    }
+}
+
+@MainActor
+@Suite(.serialized)
+struct ImportSessionTests {
+    @Test func reportsWhatCameInAndWhyTheRestDidNot() async throws {
+        let fixture = try ImportFixture()
+        let manager = fixture.manager()
+        defer { fixture.cleanup(manager) }
+        _ = try fixture.seed("Slow Ferry")
+        try PlaybackAudioFixture.mp3().write(to: fixture.music.appendingPathComponent("Slow Ferry.mp3"))
+        let files = [try fixture.source("Low Cloud Hotel.mp3"), try fixture.source("Harbour demo.wav"),
+                     try fixture.source("Slow Ferry.mp3"), try fixture.source("static.mp3", data: Data("noise".utf8)),
+                     try fixture.source("Third Encore.mp3")]
+        await manager.importSongs(from: files, modelContext: fixture.context)
+        let session = try #require(manager.importSession)
+        #expect(session.isFinished && session.done == 5 && session.total == 5 && session.progress == 1)
+        #expect(session.added.map(\.name) == ["Low Cloud Hotel", "Third Encore"])
+        #expect(session.added.last?.artist == "Unknown Artist")
+        #expect(session.issues.map(\.name) == ["Harbour demo.wav", "Original title", "static.mp3"])
+        #expect(session.issues.map(\.reason) == ["Not an MP3", "Already here", "Can't be played"])
+        #expect(session.issues.map(\.kind) == [.failed, .duplicate, .failed])
+        manager.clearImportSession()
+        #expect(manager.importSession == nil)
+    }
+
+    @Test func aTakenNameSaysWhoHasIt() async throws {
+        let fixture = try ImportFixture()
+        let manager = fixture.manager()
+        defer { fixture.cleanup(manager) }
+        _ = try fixture.seed("track")
+        await manager.importSongs(from: [try fixture.source("TRACK.mp3")], modelContext: fixture.context)
+        #expect(manager.importSession?.issues.map(\.reason) == ["Name is taken by Original title"])
+        #expect(manager.importSession?.added.isEmpty == true)
+    }
+
+    @Test func stoppingKeepsFinishedSongsAndCountsOnlyThem() async throws {
+        let fixture = try ImportFixture()
+        var stop: (() -> Void)?
+        let manager = fixture.manager(beforeSave: { stop?() })
+        defer { fixture.cleanup(manager) }
+        stop = { manager.cancelImport() }
+        let files = [try fixture.source("one.mp3"), try fixture.source("two.mp3"), try fixture.source("three.mp3")]
+        await manager.importSongs(from: files, modelContext: fixture.context)
+        stop = nil
+        let session = try #require(manager.importSession)
+        #expect(session.isFinished && session.done == 1 && session.total == 3)
+        #expect(session.added.map(\.name) == ["one"])
+        #expect(try fixture.storedSongs().map(\.songName) == ["one"])
+    }
+
+    @Test func replacingADuplicateKeepsItsContextsAndClearsItsRow() async throws {
+        let fixture = try ImportFixture()
+        let manager = fixture.manager()
+        defer { fixture.cleanup(manager) }
+        _ = try fixture.seed()
+        let destination = fixture.music.appendingPathComponent("track.mp3")
+        try PlaybackAudioFixture.mp3().write(to: destination)
+        let replacement = PlaybackAudioFixture.mp3(seconds: 2)
+        let files = [try fixture.source("track.mp3", data: replacement), try fixture.source("new.mp3")]
+        await manager.importSongs(from: files, modelContext: fixture.context)
+        let duplicate = try #require(manager.importSession?.issues.first)
+        await manager.replaceDuplicate(duplicate, modelContext: fixture.context)
+        #expect(try Data(contentsOf: destination) == replacement)
+        let session = try #require(manager.importSession)
+        #expect(session.issues.isEmpty && session.isFinished)
+        #expect(session.added.map(\.name) == ["new"])
+        #expect(try fixture.storedSongs().first { $0.songName == "track" }?.locations == ["gym", "legacy-tag"])
+    }
+
+    @Test func aFailedReplacementStaysListedWithItsReason() async throws {
+        let fixture = try ImportFixture()
+        let manager = fixture.manager()
+        defer { fixture.cleanup(manager) }
+        _ = try fixture.seed()
+        let original = PlaybackAudioFixture.mp3()
+        let destination = fixture.music.appendingPathComponent("track.mp3")
+        try original.write(to: destination)
+        let source = try fixture.source("track.mp3")
+        await manager.importSongs(from: [source], modelContext: fixture.context)
+        let duplicate = try #require(manager.importSession?.issues.first)
+        try FileManager.default.removeItem(at: source)
+        await manager.replaceDuplicate(duplicate, modelContext: fixture.context)
+        #expect(manager.importSession?.issues.map(\.reason) == ["Can't be opened"])
+        #expect(try Data(contentsOf: destination) == original)
     }
 }

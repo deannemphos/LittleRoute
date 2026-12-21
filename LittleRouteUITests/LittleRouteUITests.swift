@@ -164,6 +164,37 @@ final class LittleRouteUITests: XCTestCase {
     }
 
     @MainActor
+    func testFirstImportEndsOnItsResultsAndLeadsToContexts() {
+        let app = launch("--sample-import")
+        XCTAssertTrue(app.staticTexts["14 added"].waitForExistence(timeout: 30))
+        XCTAssertTrue(app.staticTexts["Harbour demo.wav"].exists)
+        XCTAssertTrue(app.staticTexts["Not an MP3"].exists)
+        attach(app, "First import results")
+        app.buttons["Choose contexts for these songs"].tap()
+        XCTAssertTrue(app.staticTexts["14"].waitForExistence(timeout: 5))
+        expect(app.descendants(matching: .any)["chip.all"], value: "On")
+        app.buttons["Back"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["Library"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["importResults"].exists)
+    }
+
+    @MainActor
+    func testLaterImportsWaitInTheLibraryAndDuplicatesCanBeReplaced() {
+        let app = openLibrary("--sample-import")
+        let results = app.buttons["importResults"]
+        XCTAssertTrue(results.waitForExistence(timeout: 20))
+        attach(app, "Library after an import")
+        results.tap()
+        XCTAssertTrue(app.staticTexts["4 added"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Already here"].exists)
+        attach(app, "Import results")
+        app.buttons["Replace Slow Ferry"].tap()
+        XCTAssertTrue(app.staticTexts["Already here"].waitForNonExistence(timeout: 10))
+        app.buttons["Play these songs"].tap()
+        XCTAssertTrue(app.buttons["Pause"].waitForExistence(timeout: 5))
+    }
+
+    @MainActor
     func testSettingsOffersEqualizerAndCustomPlaces() {
         let app = launch()
         let settings = app.buttons["openSettings"]

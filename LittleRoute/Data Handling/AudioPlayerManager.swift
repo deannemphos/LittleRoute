@@ -30,10 +30,13 @@ class AudioPlayerManager: NSObject, AVAudioPlayerDelegate {
     public private(set) var playbackError: String?
     /// Something went wrong with the library's files, in words worth showing.
     private(set) var libraryProblem: String?
-    public var importReport: String?
+    /// A plain-text account of the last library change, for the log.
+    private(set) var importReport: String? {
+        didSet { if let importReport { Log.library.info("\(importReport, privacy: .private)") } }
+    }
     public private(set) var isImporting = false
-    public private(set) var importProgress: Double = 0
-    private(set) var lastImportedNames: Set<String> = []
+    /// The current import, or the last one until its results are dismissed.
+    private(set) var importSession: ImportSession?
     var history: ListeningHistory
 
     @ObservationIgnored private var recordedPlay = false
@@ -815,20 +818,47 @@ class AudioPlayerManager: NSObject, AVAudioPlayerDelegate {
         importGeneration &+= 1
     }
 
+    func clearImportSession() {
+        guard importSession?.isFinished == true else { return }
+        importSession = nil
+    }
+
+    /// Swaps the library's copy of a skipped duplicate for the file that was picked, keeping its contexts.
+    func replaceDuplicate(_ issue: ImportIssue, modelContext: ModelContext) async {
+        guard !isImporting, issue.kind == .duplicate,
+              importSession?.issues.contains(issue) == true else { return }
+        let outcome = await runImport(from: [issue.source], modelContext: modelContext,
+                                      replacingExisting: true, reports: false)
+        guard let index = importSession?.issues.firstIndex(of: issue) else { return }
+        if let failure = outcome?.issues.first {
+            importSession?.issues[index] = failure
+        } else if outcome?.added.isEmpty == false {
+            importSession?.issues.remove(at: index)
+        }
+    }
+
     public func importSongs(from urls: [URL], modelContext: ModelContext,
                             replacingExisting: Bool = false) async {
+        await runImport(from: urls, modelContext: modelContext, replacingExisting: replacingExisting, reports: true)
+    }
+
+    /// `reports` publishes progress as `importSession`; a replacement leaves the open results alone.
+    @discardableResult
+    private func runImport(from urls: [URL], modelContext: ModelContext, replacingExisting: Bool,
+                           reports: Bool) async -> ImportSession? {
         let previous = importTask
         let generation = importGeneration
         pendingImports += 1
         isImporting = true
         let task = Task { @MainActor [weak self] in
             await previous?.value
-            guard let self, previous == nil || generation == self.importGeneration else { return }
-            await self.performImport(from: urls, container: modelContext.container,
-                                     replacingExisting: replacingExisting, generation: generation)
+            guard let self, previous == nil || generation == self.importGeneration else { return nil as ImportSession? }
+            return await self.performImport(from: urls, container: modelContext.container,
+                                            replacingExisting: replacingExisting, generation: generation,
+                                            reports: reports)
         }
-        importTask = task
-        await withTaskCancellationHandler {
+        importTask = Task { _ = await task.value }
+        let session = await withTaskCancellationHandler {
             await task.value
         } onCancel: {
             task.cancel()
@@ -838,6 +868,7 @@ class AudioPlayerManager: NSObject, AVAudioPlayerDelegate {
             importTask = nil
             isImporting = false
         }
+        return session
     }
 
     private struct ImportSummary {
@@ -848,10 +879,13 @@ class AudioPlayerManager: NSObject, AVAudioPlayerDelegate {
         var examples: [String] = []
         var notes: [String] = []
         var cancelled = false
+        /// Failures that leave a recovery copy behind or stop the library from being read.
+        var problems: [String] = []
 
         mutating func fail(_ message: String, recovery: Bool = false) {
             failed += 1
             if recovery {
+                problems.append(message)
                 if examples.count == 3 { examples.removeLast() }
                 examples.insert(message, at: 0)
             }
@@ -863,19 +897,20 @@ class AudioPlayerManager: NSObject, AVAudioPlayerDelegate {
             if cancelled { lines.insert("Import cancelled. Completed changes were kept.", at: 0) }
             lines += examples
             if failed > examples.count { lines.append("…and \(failed - examples.count) more failures.") }
-            if skipped > 0 { lines.append("Existing audio and tags kept. Use Replace Matching Imports to replace audio.") }
+            if skipped > 0 { lines.append("Existing audio and contexts kept.") }
             return (lines + notes).joined(separator: "\n")
         }
     }
 
     private func performImport(from urls: [URL], container: ModelContainer, replacingExisting: Bool,
-                               generation: UInt) async {
+                               generation: UInt, reports: Bool) async -> ImportSession {
         var summary = ImportSummary()
+        var session = ImportSession(total: urls.count, isFirst: !hasLibrarySongs) {
+            didSet { if reports { importSession = session } }
+        }
+        if reports { importSession = session }
         var changedFiles: Set<String> = []
-        lastImportedNames = []
-        importProgress = 0
         importReport = nil
-        var processed = 0
         var lastUpdate = ContinuousClock.now
         let writer = ModelContext(container)
         writer.autosaveEnabled = false
@@ -885,7 +920,6 @@ class AudioPlayerManager: NSObject, AVAudioPlayerDelegate {
             var names = Dictionary(grouping: byName.keys) { $0.folding(options: .caseInsensitive, locale: nil) }
             for source in urls {
                 if lastUpdate.duration(to: .now) >= .milliseconds(100) {
-                    importProgress = Double(processed) / Double(urls.count)
                     await Task.yield()
                     lastUpdate = .now
                 }
@@ -893,16 +927,24 @@ class AudioPlayerManager: NSObject, AVAudioPlayerDelegate {
                     summary.cancelled = true
                     break
                 }
-                defer { if !summary.cancelled { processed += 1 } }
+                defer {
+                    if !summary.cancelled { session.done += 1 }
+                }
+                func leaveOut(_ reason: String, _ kind: ImportIssue.Kind = .failed, name: String? = nil) {
+                    session.issues.append(ImportIssue(kind: kind, name: name ?? source.lastPathComponent,
+                                                      reason: reason, source: source))
+                }
                 let name = source.deletingPathExtension().lastPathComponent
                 guard source.pathExtension.lowercased() == "mp3",
                       let destination = Self.importedURL(named: name, in: musicDirectory) else {
                     summary.fail("\(source.lastPathComponent): Choose an MP3 with a valid filename.")
+                    leaveOut(source.pathExtension.lowercased() == "mp3" ? "Name can't be used" : "Not an MP3")
                     continue
                 }
                 let key = name.folding(options: .caseInsensitive, locale: nil)
                 if let collision = names[key]?.first(where: { $0 != name }) {
                     summary.fail("\(name): The filename conflicts with “\(collision)”. Rename the file before importing.")
+                    leaveOut("Name is taken by \(byName[collision]?.title ?? collision)")
                     continue
                 }
                 let existing = byName[name]
@@ -914,6 +956,7 @@ class AudioPlayerManager: NSObject, AVAudioPlayerDelegate {
                     guard let metadata = try await Self.stage(source, as: staged, name: name,
                                                               skipIfPresent: skipExisting ? destination : nil) else {
                         summary.skipped += 1
+                        leaveOut("Already here", .duplicate, name: existing?.title)
                         continue
                     }
                     guard generation == importGeneration, !Task.isCancelled else {
@@ -932,6 +975,7 @@ class AudioPlayerManager: NSObject, AVAudioPlayerDelegate {
                     byName[name] = song
                     names[key] = [name]
                     changedFiles.insert(name)
+                    session.added.append(.init(name: name, title: song.title, artist: song.artist ?? "Unknown artist"))
                     if existing == nil { summary.imported += 1 } else { summary.replaced += 1 }
                     if let backup { Self.removeFile(backup, notes: &summary.notes) }
                     if let warning = metadata.warning, !summary.notes.contains(warning) { summary.notes.append(warning) }
@@ -941,11 +985,14 @@ class AudioPlayerManager: NSObject, AVAudioPlayerDelegate {
                         writer.rollback()
                         do { try Self.restoreFile(at: destination, backup: backup) }
                         catch {
-                            summary.notes.append("Recovery failed: \(error.localizedDescription). Keep \(backup?.lastPathComponent ?? destination.lastPathComponent) for recovery.")
+                            let note = "Recovery failed: \(error.localizedDescription). Keep \(backup?.lastPathComponent ?? destination.lastPathComponent) for recovery."
+                            summary.notes.append(note)
+                            summary.problems.append(note)
                         }
                     }
                     Self.removeFile(staged, notes: &summary.notes)
                     summary.fail(message, recovery: (error as? LibraryFailure)?.recovery == true)
+                    leaveOut((error as? LibraryFailure)?.reason ?? "Couldn't be saved")
                     if installed { byName = try existingSongsByName(in: writer) }
                 }
             }
@@ -963,9 +1010,10 @@ class AudioPlayerManager: NSObject, AVAudioPlayerDelegate {
         } catch {
             summary.fail("Library could not be read or updated: \(error.localizedDescription). Import stopped; reopen LittleRoute before retrying.", recovery: true)
         }
-        lastImportedNames = changedFiles
-        importProgress = summary.cancelled ? Double(processed) / Double(urls.count) : 1
+        if !summary.problems.isEmpty { reportLibraryProblem(summary.problems.joined(separator: "\n")) }
+        session.isFinished = true
         importReport = summary.text
+        return session
     }
 
     private func makeImportedSong(name: String, title: String, artist: String) -> Song {
@@ -992,10 +1040,13 @@ class AudioPlayerManager: NSObject, AVAudioPlayerDelegate {
         if let skipIfPresent, FileManager.default.fileExists(atPath: skipIfPresent.path) { return nil }
         let accessing = source.startAccessingSecurityScopedResource()
         defer { if accessing { source.stopAccessingSecurityScopedResource() } }
-        try coordinatedCopy(from: source, to: staged)
-        let player = try AVAudioPlayer(contentsOf: staged)
+        do { try coordinatedCopy(from: source, to: staged) }
+        catch { throw LibraryFailure(error.localizedDescription, reason: "Can't be opened") }
+        let player: AVAudioPlayer
+        do { player = try AVAudioPlayer(contentsOf: staged) }
+        catch { throw LibraryFailure(error.localizedDescription, reason: "Can't be played") }
         guard player.prepareToPlay(), player.duration > 0 else {
-            throw LibraryFailure("This file is not playable audio.")
+            throw LibraryFailure("This file is not playable audio.", reason: "Can't be played")
         }
         return await readMetadata(at: staged, fallback: name)
     }
@@ -1143,9 +1194,12 @@ class AudioPlayerManager: NSObject, AVAudioPlayerDelegate {
 private struct LibraryFailure: LocalizedError {
     let message: String
     let recovery: Bool
-    init(_ message: String, recovery: Bool = false) {
+    /// The same in two to five words, for the import results.
+    let reason: String?
+    init(_ message: String, recovery: Bool = false, reason: String? = nil) {
         self.message = message
         self.recovery = recovery
+        self.reason = reason
     }
     var errorDescription: String? { message }
 }

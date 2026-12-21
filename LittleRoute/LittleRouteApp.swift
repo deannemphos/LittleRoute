@@ -233,6 +233,11 @@ struct LittleRouteApp: App {
                 }
                 #if DEBUG
                 .task {
+                    if SampleLibrary.hasImport {
+                        await SampleLibrary.importFiles(into: sharedModelContainer.mainContext, audio: .shared)
+                    }
+                }
+                .task {
                     if PlaybackCoordinator.isTesting, let previewProvider {
                         previewProvider.start()
                         contextDetector.start()

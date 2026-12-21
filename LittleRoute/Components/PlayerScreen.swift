@@ -59,11 +59,14 @@ struct NoteDeck<Note: View, Square: View>: View {
     @ViewBuilder let note: Note
     @ViewBuilder let square: Square
 
+    private static var noteHeight: CGFloat { 3 * Size.hit + 2 * Space.s }
+
     var body: some View {
         VStack(spacing: Space.s) {
             VStack(spacing: Space.s) { note }
                 .multilineTextAlignment(.center)
-                .frame(maxWidth: .infinity, minHeight: 3 * Size.hit + 2 * Space.s, alignment: .top)
+                .frame(maxWidth: .infinity, minHeight: Self.noteHeight, idealHeight: Self.noteHeight, alignment: .top)
+                .fixedSize(horizontal: false, vertical: true)
             SquareRow(height: height) { square.squareSpan(3) }
             Color.clear.frame(height: Size.hit).padding(.top, Space.s)
         }

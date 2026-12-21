@@ -3,7 +3,7 @@ import SwiftData
 import UniformTypeIdentifiers
 
 enum Route: Hashable {
-    case library, queue
+    case library, queue, imported
     case contexts([PersistentIdentifier], selected: Bool)
 }
 
@@ -36,6 +36,7 @@ struct RouteStack<Root: View>: View {
                 switch route {
                 case .library: LibraryScreen(path: $path)
                 case .queue: QueueScreen()
+                case .imported: ImportedScreen(path: $path)
                 case .contexts(let songs, let selected): ContextsScreen(songIDs: songs, selected: selected)
                 }
             }

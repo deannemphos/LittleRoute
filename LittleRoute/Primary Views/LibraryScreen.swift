@@ -76,6 +76,10 @@ private struct LibraryContent: View {
                         .frame(maxHeight: .infinity, alignment: .top)
                         .accessibilityIdentifier("libraryUnavailable")
                 } else {
+                    if let session = audio.importSession {
+                        ImportBar(session: session, onStop: audio.cancelImport, onOpen: { path.append(.imported) },
+                                  onDismiss: audio.clearImportSession)
+                    }
                     list(imported: imported, shown: shown)
                     BubbleCluster(counts: counts(imported), drag: drag, onOpen: open)
                         .frame(maxWidth: 500)
