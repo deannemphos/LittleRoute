@@ -12,7 +12,8 @@ let package = Package(
         .target(
             name: "LittleRoute",
             path: "LittleRoute",
-            exclude: ["Info.plist", "LittleRoute.entitlements"]
+            exclude: ["Info.plist", "LittleRoute.entitlements"],
+            resources: [.copy("Syne.ttf"), .copy("Syne-OFL.txt")]
         ),
     ]
 )

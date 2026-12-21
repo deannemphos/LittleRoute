@@ -28,6 +28,25 @@ library cannot be opened, the app leaves it intact and disables import/editing
 instead of accepting changes into a temporary store.
 
 
+## Player
+
+Tap the color swatches beside LittleRoute to switch between Cherry, Lemon,
+Paper, and Lime. The rounded cover uses embedded MP3 artwork or a generated
+route print. Tap its center to expand Music Zones or the context tag to see
+why a context is active. The plus beside Library imports multiple MP3s, and
+Queue opens Up next.
+
+In My Music, switch to Contexts and drag songs onto the colored bubbles.
+Scroll the bubbles sideways to reach more contexts. Select multiple songs
+and tap a bubble to add a tag without removing existing tags.
+
+Albums groups imported MP3s by embedded album and album artist, falling back
+to the track artist. Tracks without album information appear in Unknown Album.
+Open an album and choose Select Visible to tag its tracks together.
+
+Display typography uses [Syne](https://github.com/google/fonts/tree/main/ofl/syne),
+bundled under the [SIL Open Font License](LittleRoute/Syne-OFL.txt).
+
 ## Listening zones
 
 The map uses interlocking, weighted context polygons instead of overlapping POI
@@ -53,7 +72,9 @@ music. Automatic changes require:
 - At least 30 seconds (15 or 60 seconds optionally) and three consistent fixes, with no evidence gap over 15 seconds.
 - At least 90 seconds since the last confirmed music-context change.
 
-Refresh Zones updates nearby data without bypassing these rules. Switch Now is
+While tracking is active, cached zones refresh after ten minutes even when
+stationary. Refresh Zones shares any search already in progress and waits for
+a fresh location if needed, without bypassing these rules. Switch Now is
 separate and requires a fresh, reliable candidate. Opt-in Variety allows
 time-based rotation but retains confirmation. Weather and high-speed travel can
 affect the music without moving geographic polygons; the status distinguishes

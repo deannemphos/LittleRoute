@@ -47,6 +47,7 @@ enum MusicContext: String, CaseIterable, Sendable {
     case rainy = "rainy"       // weather — scores against nearby POIs rather than trumping them
     case snowy = "snowy"       // weather — scores against nearby POIs rather than trumping them
     case traveling = "traveling" // fallback when no recognizable POI is nearby, or speed > 35mph
+    case nightlife = "nightlife"
 }
 
 // MARK: Storage
@@ -98,6 +99,7 @@ extension MusicContext {
         case .rainy: return "Rainy"
         case .snowy: return "Snowy"
         case .traveling: return "Traveling"
+        case .nightlife: return "Nightlife"
         }
     }
 
@@ -115,6 +117,7 @@ extension MusicContext {
         case .snowy: return .mint
         case .home: return .yellow
         case .work: return .teal
+        case .nightlife: return .pink
         default: return .gray
         }
     }
@@ -132,6 +135,7 @@ extension MusicContext {
         case .snowy: return "snowflake"
         case .home: return "house.fill"
         case .work: return "briefcase.fill"
+        case .nightlife: return "moon.stars.fill"
         default: return "mappin"
         }
     }

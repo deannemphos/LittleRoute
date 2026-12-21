@@ -217,10 +217,11 @@ struct LittleRouteApp: App {
                 .onChange(of: adaptationPolicy, initial: true) { previous, current in
                     guard !PlaybackCoordinator.isTesting else { return }
                     playbackCoordinator.update(current)
-                    if current.enabled && !previous.enabled {
+                    if current.enabled && !current.inBackground && current.authorization == .notDetermined {
                         locationHandler.requestLocationAuthorization()
                     }
-                    if current.enabled && current.backgroundEnabled && !previous.backgroundEnabled {
+                    if current.enabled && current.backgroundEnabled && current.authorization == .authorizedWhenInUse &&
+                        (!previous.backgroundEnabled || previous.authorization == .notDetermined) {
                         locationHandler.requestBackgroundAuthorization()
                     }
                 }

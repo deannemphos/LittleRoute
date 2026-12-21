@@ -4,22 +4,29 @@ import MapKit
 
 struct ZonePreview: View {
     let contextDetector: ContextDetector
+    var userLocation: CLLocation?
+    var showsIcon = true
 
     var body: some View {
         let active = contextDetector.geographicContext
         let candidate = contextDetector.candidateContext
         ZStack {
-            Color(.secondarySystemBackground)
+            Color.white
             if let snapshot = contextDetector.snapshot, !snapshot.regions.isEmpty {
                 let geometry = snapshot.geometry
                 let visible = Dictionary(uniqueKeysWithValues: snapshot.regions.map { ($0.id, $0.context) })
+                let user = userLocation.map {
+                    snapshot.projection.point(latitude: $0.coordinate.latitude, longitude: $0.coordinate.longitude)
+                }
                 Canvas { canvas, size in
                     let bounds = geometry.bounds
                     let scale = max(size.width / (bounds.maxX - bounds.minX),
                                     size.height / (bounds.maxY - bounds.minY))
+                    let centerX = user?.x ?? (bounds.minX + bounds.maxX) / 2
+                    let centerY = user?.y ?? (bounds.minY + bounds.maxY) / 2
                     func project(_ point: ContextZoneGeometry.Point) -> CGPoint {
-                        CGPoint(x: size.width / 2 + (point.x - (bounds.minX + bounds.maxX) / 2) * scale,
-                                y: size.height / 2 - (point.y - (bounds.minY + bounds.maxY) / 2) * scale)
+                        CGPoint(x: size.width / 2 + (point.x - centerX) * scale,
+                                y: size.height / 2 - (point.y - centerY) * scale)
                     }
                     for region in geometry.regions {
                         guard let context = visible[region.id] else { continue }
@@ -29,20 +36,26 @@ struct ZonePreview: View {
                             path.closeSubpath()
                         }
                         let color = context.tintColor
-                        canvas.fill(path, with: .color(color.opacity(context == active ? 0.42 : 0.18)),
+                        let isActive = context == active
+                        let isCandidate = context == candidate
+                        canvas.fill(path, with: .color(color.opacity(isActive ? 0.75 : 0.35)),
                                     style: FillStyle(eoFill: true))
-                        canvas.stroke(path, with: .color(color),
-                                      style: StrokeStyle(lineWidth: context == active ? 2 : 1,
-                                                         dash: context == candidate ? [5, 3] : []))
+                        let outline = Color.black.opacity(isActive || isCandidate ? 1 : 0.45)
+                        canvas.stroke(path, with: .color(outline),
+                                      style: StrokeStyle(lineWidth: isActive ? 2.5 : (isCandidate ? 1.5 : 1),
+                                                         lineJoin: .round,
+                                                         dash: isCandidate ? [5, 3] : []))
                     }
                 }
             }
-            Image(systemName: active?.iconName ?? "map")
-                .font(.headline)
-                .foregroundStyle(.primary)
-                .padding(9)
-                .background(.regularMaterial, in: Circle())
-                .shadow(color: .black.opacity(0.16), radius: 3, y: 1)
+            if showsIcon {
+                Image(systemName: active?.iconName ?? "map")
+                    .font(.headline)
+                    .foregroundStyle(.primary)
+                    .padding(9)
+                    .background(.regularMaterial, in: Circle())
+                    .shadow(color: .black.opacity(0.16), radius: 3, y: 1)
+            }
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
@@ -62,9 +75,10 @@ struct MapView: View {
                     let active = region.context == contextDetector.geographicContext
                     let pending = region.context == contextDetector.candidateContext &&
                         region.context != contextDetector.confirmedContext
+                    let tint = region.context.tintColor
                     MapPolygon(region.polygon)
-                        .foregroundStyle(region.context.tintColor.opacity(active ? 0.25 : 0.09))
-                        .stroke(region.context.tintColor.opacity(active || pending ? 0.95 : 0.5),
+                        .foregroundStyle(tint.opacity(active ? 0.4 : 0.16))
+                        .stroke(tint.opacity(active || pending ? 0.95 : 0.5),
                                 style: StrokeStyle(lineWidth: active ? 3 : (pending ? 2 : 1),
                                                    dash: pending ? [6, 4] : []))
                 }
@@ -72,11 +86,7 @@ struct MapView: View {
             ForEach(annotations) { zone in
                 Annotation(zone.name, coordinate: zone.coordinate) {
                     Button { selectedPlace = zone } label: {
-                        Image(systemName: zone.context.iconName)
-                            .font(.caption.bold()).padding(6)
-                            .foregroundStyle(.primary)
-                            .background(.regularMaterial, in: Circle())
-                            .overlay(Circle().strokeBorder(zone.context.tintColor, lineWidth: 2))
+                        annotationBadge(zone.context)
                             .frame(minWidth: 44, minHeight: 44)
                             .contentShape(Rectangle())
                     }
@@ -91,6 +101,14 @@ struct MapView: View {
             ContextSongPreview(context: zone.context, place: zone.name)
         }
     }
+
+    @ViewBuilder
+    private func annotationBadge(_ context: MusicContext) -> some View {
+        Image(systemName: context.iconName).font(.caption.bold()).padding(6)
+            .foregroundStyle(.primary)
+            .background(.regularMaterial, in: Circle())
+            .overlay(Circle().strokeBorder(context.tintColor, lineWidth: 2))
+    }
 }
 
 private struct ContextSongPreview: View {
@@ -99,6 +117,8 @@ private struct ContextSongPreview: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelStoreHealth) private var storeHealth
     @Query(sort: \Song.title) private var songs: [Song]
+    @AppStorage(AppTheme.storageKey) private var themeRaw = AppTheme.defaultTheme.rawValue
+    private var theme: AppTheme { AppTheme.current(from: themeRaw) }
 
     var body: some View {
         let matches = songs.filter { $0.isTagged(context) }
@@ -124,21 +144,26 @@ private struct ContextSongPreview: View {
                     }
                     Text("Previewing songs won’t change playback.")
                 }
+                .paperRows(theme)
                 if storeHealth.isDegraded {
                     Text("Your music library is unavailable.")
                 } else if preview.isEmpty {
                     Text(useFallback ? "No songs tagged \(context.displayName) or Fallback." : "No songs tagged Fallback.")
                 } else {
-                    Section(useFallback ? "Fallback · No songs tagged \(context.displayName)" : "Matching songs") {
+                    Section {
                         ForEach(preview) { song in
                             VStack(alignment: .leading) {
                                 Text(song.title)
                                 if let artist = song.artist { Text(artist).font(.subheadline).foregroundStyle(.secondary) }
                             }
                         }
+                    } header: {
+                        Text(useFallback ? "Fallback · No songs tagged \(context.displayName)" : "Matching songs").font(.headline)
                     }
+                    .paperRows(theme)
                 }
             }
+            .paperForm(theme)
             .navigationTitle("Song Preview").navigationBarTitleDisplayMode(.inline)
             .toolbar { Button("Done") { dismiss() } }
         }
@@ -205,8 +230,11 @@ struct ExpandedContextMap: View {
     @AppStorage("adaptationEnabled") private var adaptationEnabled = false
     @AppStorage("contextLocked") private var contextLocked = false
     @State private var showNearby = false
+    @State private var playTap = 0
     @State private var showPreview = false
     @State private var selectedPlace: ContextClassifier.Zone?
+    @AppStorage(AppTheme.storageKey) private var themeRaw = AppTheme.defaultTheme.rawValue
+    private var theme: AppTheme { AppTheme.current(from: themeRaw) }
 
     private var detecting: Bool {
         PlaybackCoordinator.isTesting || (audioManager.hasLibrarySongs && !storeHealth.isDegraded &&
@@ -227,25 +255,29 @@ struct ExpandedContextMap: View {
                         description: Text("Preview music for any context without sharing your location."))
                 }
                 Button { showPreview = true } label: {
-                    Label("Preview Songs", systemImage: "music.note.list")
-                        .frame(maxWidth: .infinity, minHeight: 44)
+                    Label { Text("Preview Songs") } icon: { RouteIcon(.queue, size: 18) }
+                        .frame(maxWidth: .infinity, minHeight: 36)
                 }
                 .buttonStyle(.bordered)
+                .accessibilityLabel("Preview Songs")
+                .sensoryFeedback(.selection, trigger: showPreview) { _, opening in opening }
                 .padding(.horizontal)
+                .padding(.top, 10)
                 .sheet(isPresented: $showPreview) {
                     ContextSongPreview(context: audioManager.currentContext)
                 }
                 ScrollView {
                     if detecting {
                         ContextStatusView(contextDetector: contextDetector, audioManager: audioManager)
+                        ZoneLegend()
                         Text("Solid: your area. Dashed: entering. Crossing starts confirmation, not an immediate switch. Unshaded ground outside loaded zones is unknown.")
                             .font(.caption).padding(.vertical, 8)
                         DisclosureGroup("Nearby places", isExpanded: $showNearby) {
                             ForEach(ranked) { zone in
                                 Button { selectedPlace = zone } label: {
-                                    Label("\(zone.name) - \(zone.context.tagName)", systemImage: zone.context.iconName)
-                                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                                    PlaceChip(name: zone.name, context: zone.context)
                                 }
+                                .accessibilityLabel("\(zone.name) - \(zone.context.tagName)")
                             }
                         }
                         .sheet(item: $selectedPlace) { zone in
@@ -255,16 +287,19 @@ struct ExpandedContextMap: View {
                     HStack {
                         Text(audioManager.currentSong?.title ?? "No song playing").lineLimit(2)
                         Spacer()
-                        Button { audioManager.musicPlayPause() } label: {
-                            Image(systemName: audioManager.isPaused ? "play.fill" : "pause.fill")
-                                .frame(minWidth: 44, minHeight: 44)
+                        Button { playTap += 1; audioManager.musicPlayPause() } label: {
+                            RouteIcon(audioManager.isPaused ? .play : .pause)
                         }
+                        .buttonStyle(PlayerButtonStyle())
+                        .sensoryFeedback(.impact(weight: .light), trigger: playTap)
                         .accessibilityLabel(audioManager.isPaused ? "Play" : "Pause")
                         .disabled(audioManager.songQueue.isEmpty)
                     }
                 }
                 .padding().frame(maxHeight: 240)
             }
+            .background(theme.paperColor.ignoresSafeArea())
+            .tint(.black)
             .navigationTitle("Music Zones").navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) { Button("Done") { dismiss() } }
@@ -275,5 +310,51 @@ struct ExpandedContextMap: View {
                 }
             }
         }
+    }
+}
+
+private struct ZoneLegend: View {
+    var body: some View {
+        HStack(spacing: 14) {
+            key("YOUR AREA", dash: [])
+            key("ENTERING", dash: [5, 3])
+        }
+        .font(.caption.bold())
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.top, 8)
+        .accessibilityHidden(true)
+    }
+
+    private func key(_ title: String, dash: [CGFloat]) -> some View {
+        HStack(spacing: 6) {
+            RoundedRectangle(cornerRadius: 3)
+                .fill(Color.white.opacity(0.4))
+                .overlay(RoundedRectangle(cornerRadius: 3)
+                    .stroke(Color.black, style: StrokeStyle(lineWidth: dash.isEmpty ? 2.5 : 1.5, dash: dash)))
+                .frame(width: 26, height: 16)
+            Text(title)
+        }
+    }
+}
+
+private struct PlaceChip: View {
+    let name: String
+    let context: MusicContext
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: context.iconName)
+                .font(.caption.bold())
+                .foregroundStyle(.black)
+                .frame(width: 30, height: 30)
+                .background(RoundedRectangle(cornerRadius: 6).fill(context.tintColor))
+            VStack(alignment: .leading, spacing: 0) {
+                Text(name).font(.headline)
+                Text(context.tagName.uppercased())
+                    .font(.caption.bold())
+            }
+            Spacer(minLength: 0)
+        }
+        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
     }
 }

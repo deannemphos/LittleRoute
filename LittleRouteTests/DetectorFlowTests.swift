@@ -178,7 +178,39 @@ final class DetectorFlowTests {
         #expect(detector.canSwitchNow)
         detector.switchNow()
         #expect(detector.confirmedContext == .traveling)
+        deliver(15)
         #expect(provider.requests.count == 1)
+        detector.stop()
+    }
+
+    @Test func stationaryRefreshWaitsForFreshEvidenceThenSearchesOnce() async {
+        let detector = detector()
+        deliver(0)
+        detector.start()
+        provider.requests[0](.success([]))
+        await detector.waitForPendingGeometry()
+        detector.switchNow()
+        clock.addTimeInterval(600)
+        detector.refreshNow()
+        #expect(detector.pendingRefresh)
+        #expect(provider.requests.count == 1)
+        deliver(605)
+        #expect(!detector.pendingRefresh)
+        #expect(provider.requests.count == 2)
+        detector.stop()
+    }
+
+    @Test func movingCoverageDoesNotResetHighSpeedDwell() async {
+        let detector = detector()
+        deliver(0, speed: 30)
+        detector.start()
+        for i in 0...2 {
+            if i > 0 { deliver(Double(i * 10), speed: 30, metersEast: Double(i * 300)) }
+            provider.requests[i](.success([]))
+            await detector.waitForPendingGeometry()
+        }
+        deliver(30, speed: 30, metersEast: 900)
+        #expect(detector.confirmedContext == .traveling)
         detector.stop()
     }
 

@@ -19,17 +19,7 @@ struct AudioVisualizerView: View {
     var body: some View {
         let levels = isActive ? graph.levels : Spectrum.silence
         Canvas { context, size in
-            let spacing: CGFloat = 3
-            let stride = (size.width + spacing) / CGFloat(levels.count)
-            let width = max(0, stride - spacing)
-            var bars = Path()
-            for (index, level) in levels.enumerated() {
-                let height = 3 + (size.height - 3) * CGFloat(level)
-                let rect = CGRect(x: CGFloat(index) * stride, y: size.height - height, width: width, height: height)
-                let radius = min(width, height) / 2
-                bars.addRoundedRect(in: rect, cornerSize: CGSize(width: radius, height: radius))
-            }
-            context.fill(bars, with: .color(tint))
+            drawBars(levels, in: &context, size: size)
         }
         .frame(height: height)
         .accessibilityHidden(true)
@@ -41,4 +31,19 @@ struct AudioVisualizerView: View {
         }
         .onChange(of: isActive, initial: true) { _, active in graph.setVisualizing(active) }
     }
+
+    private func drawBars(_ levels: [Float], in context: inout GraphicsContext, size: CGSize) {
+        let spacing: CGFloat = 3
+        let stride = (size.width + spacing) / CGFloat(levels.count)
+        let width = max(0, stride - spacing)
+        var bars = Path()
+        for (index, level) in levels.enumerated() {
+            let height = 3 + (size.height - 3) * CGFloat(level)
+            let rect = CGRect(x: CGFloat(index) * stride, y: size.height - height, width: width, height: height)
+            let radius = min(width, height) / 2
+            bars.addRoundedRect(in: rect, cornerSize: CGSize(width: radius, height: radius))
+        }
+        context.fill(bars, with: .color(tint))
+    }
+
 }

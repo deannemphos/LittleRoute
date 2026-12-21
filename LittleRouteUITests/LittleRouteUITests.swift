@@ -26,7 +26,9 @@ final class LittleRouteUITests: XCTestCase {
         screenshot.lifetime = .keepAlways
         add(screenshot)
         app.buttons["Done"].firstMatch.tap()
-        app.buttons["openLibrary"].tap()
+        let library = app.buttons["openLibrary"]
+        XCTAssertTrue(library.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        library.tap()
         XCTAssertTrue(app.navigationBars["My Music"].waitForExistence(timeout: 10))
     }
 
@@ -44,6 +46,21 @@ final class LittleRouteUITests: XCTestCase {
         XCTAssertFalse(enable.isEnabled)
         app.buttons["Done"].firstMatch.tap()
         XCTAssertTrue(app.buttons["firstImport"].isEnabled)
+    }
+
+    @MainActor
+    func testPaletteChangesOnPlayer() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-testing", "-appTheme", "Cherry"]
+        app.launch()
+        let palette = app.buttons["changeTheme"]
+        XCTAssertTrue(palette.waitForExistence(timeout: 10))
+        palette.tap()
+        let lemon = app.buttons["Lemon"].firstMatch
+        XCTAssertTrue(lemon.waitForExistence(timeout: 5))
+        lemon.tap()
+        let changed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == 'Lemon'"), object: palette)
+        XCTAssertEqual(XCTWaiter.wait(for: [changed], timeout: 5), .completed)
     }
 
     @MainActor
