@@ -1,24 +1,18 @@
 import SwiftUI
-import SwiftData
-import UniformTypeIdentifiers
 
 struct ContentView: View {
     @Binding var idle: Bool
     private let audio = AudioPlayerManager.shared
-    @Environment(\.modelContext) private var modelContext
     @Environment(\.modelStoreHealth) private var storeHealth
     @Environment(LocationHandler.self) private var location
     @Environment(ContextDetector.self) private var detector
     @AppStorage("adaptationEnabled") private var adaptationEnabled = false
     @AppStorage("contextLocked") private var contextLocked = false
-    @State private var showQueue = false
-    @State private var showLibrary = false
-    @State private var showFileImporter = false
-    @State private var showImportResult = false
+    @State private var path: [Route] = []
     @State private var showMap = false
     @State private var showSettings = false
 
-    private var covered: Bool { showQueue || showLibrary || showMap || showSettings || showFileImporter }
+    private var covered: Bool { !path.isEmpty || showMap || showSettings }
 
     private var canIdle: Bool {
         adaptationEnabled && !contextLocked && audio.hasLibrarySongs && audio.isPaused && !showMap && !showSettings
@@ -29,7 +23,7 @@ struct ContentView: View {
     }
 
     var body: some View {
-        screen
+        RouteStack(path: $path) { screen.toolbarVisibility(.hidden, for: .navigationBar) }
             .sensoryFeedback(.selection, trigger: covered) { _, opening in opening }
             .onChange(of: covered, initial: true) { _, covered in audio.setProgressVisible(!covered) }
             .task(id: canIdle) {
@@ -38,33 +32,21 @@ struct ContentView: View {
                 do { try await Task.sleep(for: .seconds(60)) } catch { return }
                 idle = true
             }
-            .sheet(isPresented: $showQueue) { QueueView(audioManager: audio) }
-            .sheet(isPresented: $showLibrary) { LibraryView() }
             .sheet(isPresented: $showSettings) { SettingsView(contextDetector: detector, locationHandler: location) }
             .fullScreenCover(isPresented: $showMap) { MapScreen(detector: detector, audio: audio) }
-            .fileImporter(isPresented: $showFileImporter, allowedContentTypes: [.mp3], allowsMultipleSelection: true) { result in
-                switch result {
-                case .success(let urls):
-                    Task {
-                        await audio.importSongs(from: urls, modelContext: modelContext)
-                        showImportResult = !showLibrary && audio.importReport != nil
-                    }
-                case .failure(let error):
-                    audio.importReport = "The selected files could not be opened: \(error.localizedDescription)"
-                    showImportResult = true
-                }
-            }
-            .alert("LittleRoute", isPresented: Binding(
-                get: { !covered && (audio.playbackError != nil || (showImportResult && audio.importReport != nil)) },
-                set: { if !$0 { audio.clearPlaybackError(); showImportResult = false } }
+            .alert(audio.playbackError == nil ? "Something went wrong" : "That song won't play", isPresented: Binding(
+                get: { !showMap && !showSettings && (audio.playbackError ?? audio.libraryProblem) != nil },
+                set: { if !$0 { clearProblem() } }
             )) {
-                Button("OK") {
-                    if audio.playbackError == nil { audio.importReport = nil }
-                    audio.clearPlaybackError()
-                }
+                Button("OK", action: clearProblem)
             } message: {
-                Text(audio.playbackError ?? audio.importReport ?? "")
+                Text(audio.playbackError ?? audio.libraryProblem ?? "")
             }
+    }
+
+    private func clearProblem() {
+        audio.clearPlaybackError()
+        audio.clearLibraryProblem()
     }
 
     @ViewBuilder
@@ -76,17 +58,7 @@ struct ContentView: View {
         } else if audio.hasLibrarySongs {
             player
         } else {
-            PlayerScreen(context: .all, pose: .waiting, onSettings: { showSettings = true }) {
-                BlankDisc()
-            } deck: { height in
-                NoteDeck(height: height) {
-                    Text("Add your MP3s").type(.display).accessibilityAddTraits(.isHeader)
-                } square: {
-                    ActionSquare(icon: .add, label: "Choose MP3s from Files", primary: true) { showFileImporter = true }
-                        .disabled(audio.isImporting)
-                        .accessibilityIdentifier("firstImport")
-                }
-            }
+            WelcomeScreen { showSettings = true }
         }
     }
 
@@ -123,11 +95,11 @@ struct ContentView: View {
                 Transport(audio: audio, height: height)
                     .disabled(audio.songQueue.isEmpty)
                 SquareRow(height: Size.hit) {
-                    IconButton(icon: .library, label: "Library", filled: true) { showLibrary = true }
+                    IconButton(icon: .library, label: "Library", filled: true) { path = [.library] }
                         .frame(maxWidth: .infinity)
                         .accessibilityIdentifier("openLibrary")
                     Color.clear.accessibilityHidden(true)
-                    IconButton(icon: .queue, label: "Queue", filled: true) { showQueue = true }
+                    IconButton(icon: .queue, label: "Queue", filled: true) { path = [.queue] }
                         .frame(maxWidth: .infinity)
                         .accessibilityIdentifier("openQueue")
                 }

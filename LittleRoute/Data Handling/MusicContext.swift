@@ -28,8 +28,6 @@ import SwiftUI
 // would silently move the key too, which is the one edit this whole
 // arrangement exists to make impossible to do by accident.
 enum MusicContext: String, CaseIterable, Sendable {
-    var tagName: String { self == .all ? "Fallback" : displayName }
-
     case all = "all"
     case gym = "gym"
     case restaurant = "restaurant"
@@ -73,8 +71,7 @@ extension MusicContext {
 // MARK: Presentation
 extension MusicContext {
 
-    // What the user reads: chips in the library, the header under the disc, the
-    // map's annotations. Safe to reword at any time — nothing persists it.
+    // What the user reads on the context chips and hears from VoiceOver. Safe to reword at any time — nothing persists it.
     //
     // Deliberately no `default:` branch. An exhaustive switch means adding a
     // case fails to compile until it has been given a label, which is the one
@@ -100,43 +97,6 @@ extension MusicContext {
         case .snowy: return "Snowy"
         case .traveling: return "Traveling"
         case .nightlife: return "Nightlife"
-        }
-    }
-
-    // Shared context accent color, used for map zones and the main view's
-    // background tint.
-    var tintColor: Color {
-        switch self {
-        case .beach: return .cyan
-        case .park: return .green
-        case .gym: return .orange
-        case .restaurant: return .red
-        case .store: return .purple
-        case .city: return .blue
-        case .rainy: return .indigo
-        case .snowy: return .mint
-        case .home: return .yellow
-        case .work: return .teal
-        case .nightlife: return .pink
-        default: return .gray
-        }
-    }
-
-    // SF Symbol for the map's zone annotations
-    var iconName: String {
-        switch self {
-        case .beach: return "water.waves"
-        case .park: return "leaf.fill"
-        case .gym: return "figure.run"
-        case .restaurant: return "fork.knife"
-        case .store: return "bag.fill"
-        case .city: return "building.2.fill"
-        case .rainy: return "cloud.rain.fill"
-        case .snowy: return "snowflake"
-        case .home: return "house.fill"
-        case .work: return "briefcase.fill"
-        case .nightlife: return "moon.stars.fill"
-        default: return "mappin"
         }
     }
 }

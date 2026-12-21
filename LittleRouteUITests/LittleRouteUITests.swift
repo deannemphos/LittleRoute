@@ -71,15 +71,96 @@ final class LittleRouteUITests: XCTestCase {
     }
 
     @MainActor
-    func testQueueHasAccessibleDismissal() {
+    private func openLibrary(_ arguments: String...) -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-testing", "--sample-library"] + arguments
+        app.launch()
+        let library = app.buttons["openLibrary"]
+        XCTAssertTrue(library.waitForExistence(timeout: 10))
+        library.tap()
+        XCTAssertTrue(app.staticTexts["Library"].waitForExistence(timeout: 5))
+        return app
+    }
+
+    @MainActor
+    private func expect(_ element: XCUIElement, value: String) {
+        let matches = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", value), object: element)
+        XCTAssertEqual(XCTWaiter.wait(for: [matches], timeout: 5), .completed, "\(element): \(element.value ?? "nil")")
+    }
+
+    @MainActor
+    func testQueueStartsWithTheCurrentSong() {
         let app = launch("--sample-library")
         let queue = app.buttons["openQueue"]
         XCTAssertTrue(queue.waitForExistence(timeout: 10))
         queue.tap()
-        let close = app.buttons["Close queue"]
-        XCTAssertTrue(close.waitForExistence(timeout: 5))
-        close.tap()
-        XCTAssertFalse(close.waitForExistence(timeout: 1))
+        XCTAssertTrue(app.staticTexts["Queue"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Tidewater Radio, Marrow Coast"].exists)
+        attach(app, "Queue")
+        app.buttons["Back"].tap()
+        XCTAssertTrue(queue.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    }
+
+    @MainActor
+    func testDraggingASongOntoABubbleAddsItsContext() {
+        let app = openLibrary()
+        let bubble = app.buttons["contextBubble.beach"]
+        expect(bubble, value: "7 songs")
+        attach(app, "Library")
+        app.buttons["song.Carrier Wave"].press(forDuration: 0.35, thenDragTo: bubble)
+        expect(bubble, value: "8 songs")
+        expect(app.buttons["contextBubble.work"], value: "2 songs")
+    }
+
+    @MainActor
+    func testHoldingASongOffersFavoritePlayNextAndDelete() {
+        let app = openLibrary()
+        app.buttons["song.Carrier Wave"].press(forDuration: 1.2)
+        XCTAssertTrue(app.buttons["Play next"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Favorite"].exists)
+        attach(app, "Song menu")
+        app.buttons["Delete"].tap()
+        let confirm = app.alerts.buttons["Delete"]
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5))
+        confirm.tap()
+        XCTAssertTrue(app.buttons["song.Carrier Wave"].waitForNonExistence(timeout: 5))
+    }
+
+    @MainActor
+    func testDoubleTappingInsideABubbleRemovesASong() {
+        let app = openLibrary()
+        let bubble = app.buttons["contextBubble.beach"]
+        bubble.tap()
+        let song = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Peach Weather'")).firstMatch
+        XCTAssertTrue(song.waitForExistence(timeout: 5))
+        XCTAssertTrue(song.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        song.doubleTap()
+        let remove = app.buttons["Remove Peach Weather"]
+        XCTAssertTrue(remove.waitForExistence(timeout: 5))
+        attach(app, "Inside a bubble")
+        remove.tap()
+        XCTAssertTrue(song.waitForNonExistence(timeout: 5))
+        app.buttons["Back"].firstMatch.tap()
+        expect(bubble, value: "6 songs")
+    }
+
+    @MainActor
+    func testSelectingSeveralSongsSharesOneContextGrid() {
+        let app = openLibrary()
+        app.buttons["Edit contexts"].tap()
+        XCTAssertTrue(app.staticTexts["Contexts"].waitForExistence(timeout: 5))
+        app.buttons["Carrier Wave, Static Hotel"].tap()
+        XCTAssertTrue(app.descendants(matching: .any)["chip.work"].waitForExistence(timeout: 5))
+        attach(app, "Contexts, one song open")
+        app.buttons["Select songs"].tap()
+        app.buttons["Carrier Wave, Static Hotel"].tap()
+        app.buttons["Corner Table, Pilar Voss"].tap()
+        XCTAssertTrue(app.staticTexts["2"].waitForExistence(timeout: 5))
+        let work = app.descendants(matching: .any)["chip.work"]
+        expect(work, value: "On for some songs")
+        attach(app, "Contexts, several songs")
+        work.tap()
+        expect(work, value: "On")
     }
 
     @MainActor

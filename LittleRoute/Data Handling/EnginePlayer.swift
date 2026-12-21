@@ -1,10 +1,9 @@
 import AVFoundation
 import Observation
-import Synchronization
 import os
 
 /// The slice of AVAudioPlayer that AudioPlayerManager drives. AVAudioPlayer has
-/// no hook for an equalizer or a spectrum tap, so the app plays through
+/// no hook for an equalizer, so the app plays through
 /// EnginePlayer; the manager tests keep injecting real AVAudioPlayers, and
 /// EnginePlayerTests cover the engine path with generated audio files.
 @MainActor
@@ -22,30 +21,8 @@ protocol SongPlayer: AnyObject {
 
 extension AVAudioPlayer: SongPlayer {}
 
-private final class SpectrumBuffer: Sendable {
-    private let pending = Mutex<[Float]>([])
-
-    init() {
-        pending.withLock { $0.reserveCapacity(Spectrum.window) }
-    }
-
-    func capture(_ buffer: AVAudioPCMBuffer) {
-        // Drop frames rather than block the audio thread or queue stale work.
-        pending.withLockIfAvailable { samples in
-            guard samples.isEmpty, let channel = buffer.floatChannelData?[0] else { return }
-            let frames = UnsafeBufferPointer(start: channel, count: Int(buffer.frameLength))
-            samples.append(contentsOf: frames.suffix(Spectrum.window))
-        }
-    }
-
-    func take(into samples: inout [Float]) {
-        samples.removeAll(keepingCapacity: true)
-        pending.withLock { swap(&$0, &samples) }
-    }
-}
-
 /// The one audio engine: players -> mixer -> equalizer -> output. Also owns the
-/// equalizer gains and the visualizer's band levels.
+/// equalizer gains.
 @MainActor
 @Observable
 final class AudioGraph {
@@ -55,12 +32,9 @@ final class AudioGraph {
     static let gainsDefaultsKey = "equalizerGains"
 
     private(set) var gains: [Float]
-    private(set) var levels = Spectrum.silence
 
     @ObservationIgnored private var nodes: (engine: AVAudioEngine, input: AVAudioMixerNode, eq: AVAudioUnitEQ)?
     @ObservationIgnored private var gainWrite: Task<Void, Never>?
-    @ObservationIgnored private var analysis: Task<Void, Never>?
-    @ObservationIgnored private var visualizing = false
     @ObservationIgnored private var players = 0
 
     private init() {
@@ -72,7 +46,7 @@ final class AudioGraph {
         gain.isFinite ? min(max(gain, gainRange.lowerBound), gainRange.upperBound) : 0
     }
 
-    // A fixed format keeps the equalizer and its tap valid across route changes;
+    // A fixed format keeps the equalizer valid across route changes;
     // the engine's own output mixer converts to whatever the hardware wants.
     private static let format = AVAudioFormat(standardFormatWithSampleRate: 44_100, channels: 2)
 
@@ -131,7 +105,6 @@ final class AudioGraph {
         engine.connect(eq, to: engine.mainMixerNode, format: Self.format)
         let built = (engine: engine, input: input, eq: eq)
         nodes = built
-        if visualizing { installTap(on: eq) }
         return built
     }
 
@@ -164,46 +137,6 @@ final class AudioGraph {
 
     func pause() {
         nodes?.engine.pause()
-    }
-
-    // MARK: Visualizer
-
-    func setVisualizing(_ on: Bool) {
-        guard on != visualizing else { return }
-        visualizing = on
-        if let eq = nodes?.eq {
-            if on { installTap(on: eq) } else { eq.removeTap(onBus: 0) }
-        }
-        if !on {
-            analysis?.cancel()
-            analysis = nil
-            if levels != Spectrum.silence { levels = Spectrum.silence }
-        }
-    }
-
-    private func installTap(on eq: AVAudioUnitEQ) {
-        guard let format = Self.format else { return }
-        let buffer = SpectrumBuffer()
-        let sampleRate = format.sampleRate
-        eq.installTap(onBus: 0, bufferSize: AVAudioFrameCount(Spectrum.window), format: format) {
-            @Sendable samples, _ in buffer.capture(samples)
-        }
-        analysis = Task.detached(priority: .utility) {
-            var spectrum = Spectrum(sampleRate: sampleRate)
-            var samples = [Float]()
-            samples.reserveCapacity(Spectrum.window)
-            while !Task.isCancelled {
-                do { try await Task.sleep(for: .milliseconds(50)) } catch { return }
-                buffer.take(into: &samples)
-                guard !samples.isEmpty else { continue }
-                let levels = spectrum.levels(samples: samples)
-                await AudioGraph.shared.publish(levels)
-            }
-        }
-    }
-
-    private func publish(_ levels: [Float]) {
-        if !Task.isCancelled, visualizing, self.levels != levels { self.levels = levels }
     }
 }
 

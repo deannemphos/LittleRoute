@@ -28,6 +28,8 @@ class AudioPlayerManager: NSObject, AVAudioPlayerDelegate {
     private(set) var repeatMode = RepeatMode.all
     public private(set) var queueSource: MusicContext = .all
     public private(set) var playbackError: String?
+    /// Something went wrong with the library's files, in words worth showing.
+    private(set) var libraryProblem: String?
     public var importReport: String?
     public private(set) var isImporting = false
     public private(set) var importProgress: Double = 0
@@ -95,6 +97,14 @@ class AudioPlayerManager: NSObject, AVAudioPlayerDelegate {
 
     public func clearPlaybackError() {
         playbackError = nil
+    }
+
+    func reportLibraryProblem(_ message: String) {
+        libraryProblem = message
+    }
+
+    func clearLibraryProblem() {
+        libraryProblem = nil
     }
 
     var progress: Double {
@@ -614,7 +624,7 @@ class AudioPlayerManager: NSObject, AVAudioPlayerDelegate {
                 guard let url = Self.url(for: song, in: musicDirectory) else {
                     throw LibraryFailure("The audio file is missing. Reimport it from Files.")
                 }
-                // The engine carries the equalizer and the visualizer's tap.
+                // The engine carries the equalizer.
                 prepared = try EnginePlayer(url: url)
             }
             guard prepared.prepareToPlay(), prepared.duration.isFinite, prepared.duration > 0 else {
@@ -794,7 +804,7 @@ class AudioPlayerManager: NSObject, AVAudioPlayerDelegate {
             return Array(byName.values).sorted { $0.songName < $1.songName }
         } catch {
             writer.rollback()
-            importReport = "Could not load the bundled library. Reopen LittleRoute to retry: \(error.localizedDescription)"
+            reportLibraryProblem("The songs that come with LittleRoute couldn't be loaded. Close it and open it again. \(error.localizedDescription)")
             return []
         }
     }
@@ -1108,6 +1118,7 @@ class AudioPlayerManager: NSObject, AVAudioPlayerDelegate {
                 catch { message += " Restore failed: \(error.localizedDescription). Your audio is kept at \(recovery.lastPathComponent); keep that file for recovery." }
             }
             importReport = message
+            reportLibraryProblem(message)
             return false
         }
     }

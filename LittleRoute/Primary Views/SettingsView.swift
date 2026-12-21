@@ -156,7 +156,7 @@ private struct StorageSection: View {
         } header: {
             Text("Storage").font(TypeStyle.label.font)
         }
-        .sheet(isPresented: $showLibrary) { LibraryView() }
+        .sheet(isPresented: $showLibrary) { LibraryStack() }
         .task(id: showLibrary || AudioPlayerManager.shared.isImporting) {
             guard !showLibrary, !AudioPlayerManager.shared.isImporting else { return }
             let result = await Self.measureImports()

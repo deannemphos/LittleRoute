@@ -66,6 +66,7 @@ struct PlayerButtonStyle: ButtonStyle {
     @Environment(\.effectsEnabled) private var effectsEnabled
     @Environment(\.isEnabled) private var enabled
     var haptic = false
+    var dimsWhenDisabled = true
 
     func makeBody(configuration: Configuration) -> some View {
         let pressed = configuration.isPressed
@@ -73,7 +74,7 @@ struct PlayerButtonStyle: ButtonStyle {
         configuration.label
             .frame(minWidth: Size.hit, minHeight: Size.hit)
             .contentShape(Rectangle())
-            .opacity(enabled ? 1 : 0.4)
+            .opacity(enabled || !dimsWhenDisabled ? 1 : 0.4)
             .scaleEffect(pressed && animate ? 0.94 : 1)
             .animation(animate ? (pressed ? .easeOut(duration: 0.07) : .spring(duration: 0.24, bounce: 0.32)) : nil,
                        value: pressed)
