@@ -39,12 +39,13 @@ struct ScreenTitle: View {
 
 extension View {
     /// Fills the screen with a palette and passes it down.
-    func screen(_ palette: Palette, colorScheme: ColorScheme? = nil) -> some View {
+    func screen(_ palette: Palette, colorScheme: ColorScheme? = nil, swipesBack: Bool = true) -> some View {
         foregroundStyle(palette.ink)
             .tint(palette.ink)
             .background(palette.ground.ignoresSafeArea())
             .environment(\.palette, palette)
             .preferredColorScheme(colorScheme ?? palette.colorScheme)
             .toolbarVisibility(.hidden, for: .navigationBar)
+            .background { SwipeBack(isEnabled: swipesBack).accessibilityHidden(true) }
     }
 }

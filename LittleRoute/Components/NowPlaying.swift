@@ -57,12 +57,15 @@ private struct PlaybackProgress: View {
                 .padding(.horizontal, -Space.margin)
                 .disabled(audio.songLength <= 0)
             HStack(spacing: Space.s) {
-                Text(Self.clock(time)).frame(maxWidth: .infinity, alignment: .leading)
-                Text(Self.clock(audio.songLength - time)).frame(maxWidth: .infinity, alignment: .trailing)
+                Text(Self.clock(time)).type(.time).fixedSize()
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityHidden(true)
+                DeviceButton().layoutPriority(1)
+                Text(Self.clock(audio.songLength - time)).type(.time).fixedSize()
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+                    .accessibilityHidden(true)
             }
-            .type(.time)
             .frame(minHeight: Size.hit)
-            .accessibilityHidden(true)
         }
         .onChange(of: audio.currentSong?.songName) { dragged = nil }
     }

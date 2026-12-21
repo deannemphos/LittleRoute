@@ -24,6 +24,8 @@ extension EnvironmentValues {
 /// The full-screen pages and the one file picker they share.
 struct RouteStack<Root: View>: View {
     @Binding var path: [Route]
+    /// False while a sheet covers this stack, which holds any alert until it closes.
+    var showsProblems = true
     @ViewBuilder let root: Root
     private let audio = AudioPlayerManager.shared
     @Environment(\.modelContext) private var modelContext
@@ -51,6 +53,19 @@ struct RouteStack<Root: View>: View {
                 audio.reportLibraryProblem("Those files couldn't be opened. \(error.localizedDescription)")
             }
         }
+        .alert(audio.playbackError == nil ? "Something went wrong" : "That song won't play", isPresented: Binding(
+            get: { showsProblems && (audio.playbackError ?? audio.libraryProblem) != nil },
+            set: { if !$0 { clearProblem() } }
+        )) {
+            Button("OK", action: clearProblem)
+        } message: {
+            Text(audio.playbackError ?? audio.libraryProblem ?? "")
+        }
+    }
+
+    private func clearProblem() {
+        audio.clearPlaybackError()
+        audio.clearLibraryProblem()
     }
 }
 

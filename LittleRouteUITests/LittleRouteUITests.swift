@@ -60,7 +60,8 @@ final class LittleRouteUITests: XCTestCase {
         let app = launch("--sample-library", "--context", "beach",
                          "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL")
         XCTAssertTrue(app.buttons["Play"].waitForExistence(timeout: 10))
-        for name in ["Play", "Previous song", "Next song", "Shuffle", "Repeat all", "Library", "Queue", "Settings"] {
+        for name in ["Play", "Previous song", "Next song", "Shuffle", "Repeat all", "Library", "Queue", "Settings",
+                     "Playback device"] {
             let button = app.descendants(matching: .any)[name].firstMatch
             XCTAssertTrue(button.isHittable, name)
             XCTAssertTrue(app.windows.firstMatch.frame.contains(button.frame), name)
@@ -77,6 +78,7 @@ final class LittleRouteUITests: XCTestCase {
         app.launch()
         let library = app.buttons["openLibrary"]
         XCTAssertTrue(library.waitForExistence(timeout: 10))
+        XCTAssertTrue(library.wait(for: \.isHittable, toEqual: true, timeout: 5))
         library.tap()
         XCTAssertTrue(app.staticTexts["Library"].waitForExistence(timeout: 5))
         return app
@@ -99,6 +101,25 @@ final class LittleRouteUITests: XCTestCase {
         attach(app, "Queue")
         app.buttons["Back"].tap()
         XCTAssertTrue(queue.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        queue.tap()
+        XCTAssertTrue(app.staticTexts["Queue"].waitForExistence(timeout: 5))
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5))
+            .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)))
+        XCTAssertTrue(queue.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    }
+
+    @MainActor
+    func testSearchFiltersAndCloses() {
+        let app = openLibrary()
+        app.buttons["Search"].firstMatch.tap()
+        let field = app.textFields["Search"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.typeText("falk")
+        XCTAssertTrue(app.buttons["song.Carrier Wave"].waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["song.Harbour Lights Out"].exists)
+        app.buttons["Close search"].tap()
+        XCTAssertTrue(app.staticTexts["Library"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["song.Carrier Wave"].waitForExistence(timeout: 5))
     }
 
     @MainActor

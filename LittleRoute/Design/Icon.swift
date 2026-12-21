@@ -41,7 +41,8 @@ struct Icon: View {
                 KeyframeTrack {
                     if move.startsDisplaced {
                         MoveKeyframe(1)
-                        LinearKeyframe(1, duration: move.delay)
+                        // A zero-length keyframe divides by zero and the icon vanishes.
+                        LinearKeyframe(1, duration: max(0.01, move.delay))
                         CubicKeyframe(0, duration: 0.42)
                     } else {
                         CubicKeyframe(1, duration: 0.42 * 0.45)

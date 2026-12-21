@@ -101,7 +101,7 @@ private struct LibraryContent: View {
             }
         }
         .coordinateSpace(SongDrag.space)
-        .screen(.paper, colorScheme: bubble?.context.palette.colorScheme)
+        .screen(.paper, colorScheme: bubble?.context.palette.colorScheme, swipesBack: bubble == nil)
         .sensoryFeedback(.selection, trigger: playTap)
         .dialogs(for: tagging)
         .dialogs(for: actions)
@@ -118,8 +118,8 @@ private struct LibraryContent: View {
             }
             query = searchInput ?? ""
         }
-        .task(id: audio.isImporting ? nil : imported.map(\.songName)) {
-            guard !audio.isImporting else { return }
+        .task(id: collection == .albums && !audio.isImporting ? imported.map(\.songName) : nil) {
+            guard collection == .albums, !audio.isImporting else { return }
             let index = await AlbumIndex.shared.read(imported.map(\.songName))
             guard !Task.isCancelled else { return }
             albums = index
@@ -152,7 +152,11 @@ private struct LibraryContent: View {
                 if searchInput == nil {
                     ScreenTitle(album?.title ?? collection.title)
                 } else {
-                    TextField("", text: Binding(get: { searchInput ?? "" }, set: { searchInput = $0 }))
+                    TextField("", text: Binding(
+                        get: { searchInput ?? "" },
+                        // The field writes once more as it loses focus, after search has closed.
+                        set: { if searchInput != nil { searchInput = $0 } }
+                    ))
                         .type(.display)
                         .tint(Palette.paper.accent)
                         .focused($searching)

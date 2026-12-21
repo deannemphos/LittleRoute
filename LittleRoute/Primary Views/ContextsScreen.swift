@@ -10,6 +10,7 @@ struct ContextsScreen: View {
     @Query(filter: #Predicate<Song> { $0.isImported },
            sort: [SortDescriptor(\Song.title, comparator: .localizedStandard), SortDescriptor(\Song.songName)])
     private var library: [Song]
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var tagging = SongTagging()
     @State private var expanded: Set<PersistentIdentifier> = []
     @State private var selecting: Bool
@@ -80,7 +81,7 @@ struct ContextsScreen: View {
                 ContextChips(songs: chosen, opacity: 0.78) { tagging.toggle($0, for: chosen) }
             }
         }
-        .frame(maxHeight: 420)
+        .frame(maxHeight: typeSize.isAccessibilitySize ? 260 : 420)
         .fixedSize(horizontal: false, vertical: true)
         .padding(Space.l)
         .surface(\.tone, in: RoundedRectangle(cornerRadius: Radius.panel))

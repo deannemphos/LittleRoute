@@ -10,6 +10,8 @@ struct BubbleScreen: View {
     @State private var marked: Song.ID?
     @State private var lastTap: (id: Song.ID, at: Date)?
 
+    @Environment(\.dynamicTypeSize) private var typeSize
+
     private static let drift: [CGFloat] = [0, 14, -6, 10, -8, 4]
 
     var body: some View {
@@ -21,7 +23,8 @@ struct BubbleScreen: View {
                 .accessibilityLabel(context.displayName)
                 .accessibilityAddTraits(.isHeader)
             GeometryReader { proxy in
-                let width = min(120, (min(proxy.size.width, Size.content) - 2 * Space.s - 12) / 3)
+                let available = min(proxy.size.width, Size.content) - 2 * Space.s
+                let width = typeSize.isAccessibilitySize ? available : min(120, (available - 12) / 3)
                 ScrollView {
                     LazyVStack(spacing: 26) {
                         ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
@@ -44,15 +47,16 @@ struct BubbleScreen: View {
                 .scrollIndicators(.hidden)
             }
         }
-        .screen(context.palette)
+        .screen(context.palette, swipesBack: false)
         .sensoryFeedback(.selection, trigger: marked)
         .accessibilityAction(.escape, onBack)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("bubbleScreen")
     }
 
-    /// Two, then three, then two.
+    /// Two, then three, then two. One at a time when the names need the width.
     private var rows: [[Song]] {
+        guard !typeSize.isAccessibilitySize else { return songs.map { [$0] } }
         var rows: [[Song]] = []
         var rest = songs[...]
         while !rest.isEmpty {
@@ -85,7 +89,6 @@ private struct FloatingSong: View {
     let isMarked: Bool
     let onTap: () -> Void
     let onRemove: () -> Void
-    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         VStack(spacing: 0) {
@@ -98,7 +101,7 @@ private struct FloatingSong: View {
                 }
                 .padding(.bottom, Space.s)
             Text(song.title).type(.label)
-                .lineLimit(typeSize.isAccessibilitySize ? 3 : 2)
+                .lineLimit(2)
                 .padding(.horizontal, Space.s)
                 .foregroundStyle(isMarked ? .white : context.palette.ink)
                 .frame(maxWidth: isMarked ? .infinity : nil)

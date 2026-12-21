@@ -63,9 +63,9 @@ struct ImportBar: View {
                 Button(action: onOpen) {
                     HStack(spacing: Space.m) {
                         Tick(isOn: true, size: Size.hit)
-                        Text("\(session.added.count) added").type(.label)
-                        if !session.issues.isEmpty {
-                            Text("\(session.issues.count) left out").type(.sub).modifier(SubInk())
+                        ViewThatFits(in: .horizontal) {
+                            HStack(spacing: Space.m) { outcome }
+                            VStack(alignment: .leading, spacing: 0) { outcome }
                         }
                         Spacer(minLength: 0)
                     }
@@ -83,8 +83,16 @@ struct ImportBar: View {
                        action: session.isFinished ? onDismiss : onStop)
         }
         .padding(Space.s)
-        .surface(in: Capsule())
+        .surface(in: RoundedRectangle(cornerRadius: Size.hit / 2 + Space.s))
         .padding(.horizontal, Space.margin)
         .padding(.top, Space.s)
+    }
+
+    @ViewBuilder
+    private var outcome: some View {
+        Text("\(session.added.count) added").type(.label)
+        if !session.issues.isEmpty {
+            Text("\(session.issues.count) left out").type(.sub).modifier(SubInk())
+        }
     }
 }

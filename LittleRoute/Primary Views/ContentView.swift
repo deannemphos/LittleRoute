@@ -23,7 +23,7 @@ struct ContentView: View {
     }
 
     var body: some View {
-        RouteStack(path: $path) { screen.toolbarVisibility(.hidden, for: .navigationBar) }
+        RouteStack(path: $path, showsProblems: !showMap && !showSettings) { screen.toolbarVisibility(.hidden, for: .navigationBar) }
             .sensoryFeedback(.selection, trigger: covered) { _, opening in opening }
             .onChange(of: covered, initial: true) { _, covered in audio.setProgressVisible(!covered) }
             .onChange(of: audio.importSession?.isFinished) { showFirstResults() }
@@ -35,14 +35,6 @@ struct ContentView: View {
             }
             .sheet(isPresented: $showSettings) { SettingsView(contextDetector: detector, locationHandler: location) }
             .fullScreenCover(isPresented: $showMap) { MapScreen(detector: detector, audio: audio) }
-            .alert(audio.playbackError == nil ? "Something went wrong" : "That song won't play", isPresented: Binding(
-                get: { !showMap && !showSettings && (audio.playbackError ?? audio.libraryProblem) != nil },
-                set: { if !$0 { clearProblem() } }
-            )) {
-                Button("OK", action: clearProblem)
-            } message: {
-                Text(audio.playbackError ?? audio.libraryProblem ?? "")
-            }
     }
 
     /// The first import ends on its results. Later ones wait in the library's bar.
@@ -50,11 +42,6 @@ struct ContentView: View {
         guard let session = audio.importSession, session.isFirst, session.isFinished,
               path.isEmpty, !showSettings else { return }
         path = session.added.isEmpty ? [.imported] : [.library, .imported]
-    }
-
-    private func clearProblem() {
-        audio.clearPlaybackError()
-        audio.clearLibraryProblem()
     }
 
     @ViewBuilder
