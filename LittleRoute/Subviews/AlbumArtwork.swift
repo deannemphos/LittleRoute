@@ -8,7 +8,6 @@ import os
 struct AlbumArtwork: View {
     let song: Song?
     let size: CGFloat
-    let theme: AppTheme
     @Environment(\.displayScale) private var displayScale
 
     @State private var artwork: LoadedArtwork?
@@ -52,8 +51,8 @@ struct AlbumArtwork: View {
 
     private var routePrint: some View {
         let seed = (song?.songName ?? "").utf8.reduce(0) { ($0 &* 31 &+ Int($1)) % 997 }
-        let colors = [theme.paperColor, AppTheme.lemon.paperColor, Color.white,
-                      AppTheme.lime.paperColor, AppTheme.cherry.paperColor]
+        let colors = [Palette.paper.ground, MusicContext.driving.palette.ground, Color.white,
+                      MusicContext.traveling.palette.ground, MusicContext.gym.palette.ground]
         return Canvas { context, bounds in
             let side = bounds.width
             context.scaleBy(x: side, y: side)

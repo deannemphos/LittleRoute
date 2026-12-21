@@ -49,21 +49,6 @@ final class LittleRouteUITests: XCTestCase {
     }
 
     @MainActor
-    func testPaletteChangesOnPlayer() {
-        let app = XCUIApplication()
-        app.launchArguments = ["--ui-testing", "-appTheme", "Cherry"]
-        app.launch()
-        let palette = app.buttons["changeTheme"]
-        XCTAssertTrue(palette.waitForExistence(timeout: 10))
-        palette.tap()
-        let lemon = app.buttons["Lemon"].firstMatch
-        XCTAssertTrue(lemon.waitForExistence(timeout: 5))
-        lemon.tap()
-        let changed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == 'Lemon'"), object: palette)
-        XCTAssertEqual(XCTWaiter.wait(for: [changed], timeout: 5), .completed)
-    }
-
-    @MainActor
     func testQueueHasAccessibleDismissal() {
         let app = XCUIApplication()
         app.launchArguments = ["--ui-testing"]

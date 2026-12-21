@@ -3,7 +3,6 @@ import SwiftData
 
 struct QueueView: View {
     let audioManager: AudioPlayerManager
-    let theme: AppTheme
     @Environment(\.dismiss) private var dismiss
     @State private var playTap = 0
 
@@ -15,7 +14,7 @@ struct QueueView: View {
                         let current = audioManager.currentSong?.persistentModelID == song.persistentModelID
                         Button { playTap += 1; audioManager.play(song: song) } label: {
                             HStack(spacing: 12) {
-                                AlbumArtwork(song: song, size: 50, theme: theme)
+                                AlbumArtwork(song: song, size: 50)
                                 VStack(alignment: .leading, spacing: 3) {
                                     Text(song.title).font(.headline)
                                     Text(song.artist ?? "Unknown Artist").font(.subheadline)
@@ -24,7 +23,7 @@ struct QueueView: View {
                                 if current { RouteIcon(.playing, size: 20) }
                             }.contentShape(Rectangle())
                         }
-                        .buttonStyle(PlayerButtonStyle(pressedScale: 0.98))
+                        .buttonStyle(PlayerButtonStyle())
                         .accessibilityValue(current ? "Now playing" : "")
                     }
                 }.padding()
@@ -34,7 +33,7 @@ struct QueueView: View {
                     ContentUnavailableView("Queue is empty", systemImage: "music.note.list")
                 }
             }
-            .background(theme.paperColor.ignoresSafeArea())
+            .background(Palette.paper.ground.ignoresSafeArea())
             .navigationTitle("Up next")
             .sensoryFeedback(.impact(weight: .light), trigger: playTap)
             .toolbar {

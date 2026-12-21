@@ -117,8 +117,6 @@ private struct ContextSongPreview: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelStoreHealth) private var storeHealth
     @Query(sort: \Song.title) private var songs: [Song]
-    @AppStorage(AppTheme.storageKey) private var themeRaw = AppTheme.defaultTheme.rawValue
-    private var theme: AppTheme { AppTheme.current(from: themeRaw) }
 
     var body: some View {
         let matches = songs.filter { $0.isTagged(context) }
@@ -144,7 +142,7 @@ private struct ContextSongPreview: View {
                     }
                     Text("Previewing songs won’t change playback.")
                 }
-                .paperRows(theme)
+                .paperRows()
                 if storeHealth.isDegraded {
                     Text("Your music library is unavailable.")
                 } else if preview.isEmpty {
@@ -160,10 +158,10 @@ private struct ContextSongPreview: View {
                     } header: {
                         Text(useFallback ? "Fallback · No songs tagged \(context.displayName)" : "Matching songs").font(.headline)
                     }
-                    .paperRows(theme)
+                    .paperRows()
                 }
             }
-            .paperForm(theme)
+            .paperForm()
             .navigationTitle("Song Preview").navigationBarTitleDisplayMode(.inline)
             .toolbar { Button("Done") { dismiss() } }
         }
@@ -233,8 +231,6 @@ struct ExpandedContextMap: View {
     @State private var playTap = 0
     @State private var showPreview = false
     @State private var selectedPlace: ContextClassifier.Zone?
-    @AppStorage(AppTheme.storageKey) private var themeRaw = AppTheme.defaultTheme.rawValue
-    private var theme: AppTheme { AppTheme.current(from: themeRaw) }
 
     private var detecting: Bool {
         PlaybackCoordinator.isTesting || (audioManager.hasLibrarySongs && !storeHealth.isDegraded &&
@@ -298,7 +294,7 @@ struct ExpandedContextMap: View {
                 }
                 .padding().frame(maxHeight: 240)
             }
-            .background(theme.paperColor.ignoresSafeArea())
+            .background(Palette.paper.ground.ignoresSafeArea())
             .tint(.black)
             .navigationTitle("Music Zones").navigationBarTitleDisplayMode(.inline)
             .toolbar {

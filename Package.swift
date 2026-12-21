@@ -13,7 +13,7 @@ let package = Package(
             name: "LittleRoute",
             path: "LittleRoute",
             exclude: ["Info.plist", "LittleRoute.entitlements"],
-            resources: [.copy("Syne.ttf"), .copy("Syne-OFL.txt")]
+            resources: [.copy("PlusJakartaSans.ttf"), .copy("PlusJakartaSans-OFL.txt")]
         ),
     ]
 )

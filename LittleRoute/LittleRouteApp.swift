@@ -99,6 +99,7 @@ struct LittleRouteApp: App {
     let storeHealth: ModelStoreHealth
 
     init() {
+        PaperBars.install()
         let (container, health) = Self.makeModelContainer()
         sharedModelContainer = container
         storeHealth = health

@@ -77,8 +77,6 @@ private struct LibraryContent: View {
     @State private var draggedIDs: Set<PersistentIdentifier> = []
     @State private var saveError: String?
 
-    @AppStorage(AppTheme.storageKey) private var themeRaw = AppTheme.defaultTheme.rawValue
-    private var theme: AppTheme { AppTheme.current(from: themeRaw) }
 
     init(sortByArtist: Binding<Bool>) {
         _sortByArtist = sortByArtist
@@ -151,7 +149,7 @@ private struct LibraryContent: View {
 
     private func libraryPage(imported: [Song], visible: [Song]) -> some View {
         ZStack {
-                theme.paperColor.ignoresSafeArea()
+                Palette.paper.ground.ignoresSafeArea()
 
                 if storeHealth.isDegraded {
                     ContentUnavailableView(
@@ -192,7 +190,7 @@ private struct LibraryContent: View {
                             Label(selectedAlbum.title, systemImage: "chevron.left")
                                 .font(.headline).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
                         }
-                        .buttonStyle(PlayerButtonStyle(pressedScale: 0.98)).padding(.horizontal)
+                        .buttonStyle(PlayerButtonStyle()).padding(.horizontal)
                         songList(visible)
                     }
                 } else {
@@ -205,7 +203,7 @@ private struct LibraryContent: View {
                     ScrollView {
                         TagEditor(targets: targets, library: songs).padding()
                     }
-                    .background(theme.paperColor.ignoresSafeArea())
+                    .background(Palette.paper.ground.ignoresSafeArea())
                     .toolbarBackground(.hidden, for: .navigationBar)
                     .navigationTitle("Tag \(targets.count) selected")
                     .navigationBarTitleDisplayMode(.inline)
@@ -219,7 +217,7 @@ private struct LibraryContent: View {
                     ScrollView {
                         Text(audioManager.importReport ?? "").textSelection(.enabled).padding()
                     }
-                    .background(theme.paperColor.ignoresSafeArea())
+                    .background(Palette.paper.ground.ignoresSafeArea())
                     .toolbarBackground(.hidden, for: .navigationBar)
                     .navigationTitle("Library Report")
                     .navigationBarTitleDisplayMode(.inline)
@@ -312,7 +310,7 @@ private struct LibraryContent: View {
                             }
                         }
                     }
-                    .font(.routeTitle)
+                    .font(TypeStyle.display.font)
                     .tracking(-1.4)
                 }
                 .scrollIndicators(.hidden)
@@ -360,7 +358,7 @@ private struct LibraryContent: View {
 
     private func tab(_ title: String, active: Bool, action: @escaping () -> Void) -> some View {
         Button(title, action: action)
-            .buttonStyle(PlayerButtonStyle(pressedScale: 0.95))
+            .buttonStyle(PlayerButtonStyle())
             .sensoryFeedback(.selection, trigger: active) { _, selected in selected }
             .opacity(active ? 1 : 0.56)
             .frame(minHeight: 44)
@@ -368,7 +366,7 @@ private struct LibraryContent: View {
     }
 
     private var barBackground: some View {
-        theme.paperColor.ignoresSafeArea(edges: .horizontal)
+        Palette.paper.ground.ignoresSafeArea(edges: .horizontal)
     }
 
     private func beginImport(replace: Bool = false) {
@@ -423,9 +421,9 @@ private struct LibraryContent: View {
                     LazyHStack(spacing: 12) {
                         ForEach(visible.prefix(12), id: \.persistentModelID) { song in
                             Button { play(song) } label: {
-                                AlbumArtwork(song: song, size: 148, theme: theme)
+                                AlbumArtwork(song: song, size: 148)
                             }
-                            .buttonStyle(PlayerButtonStyle(pressedScale: 0.98))
+                            .buttonStyle(PlayerButtonStyle())
                             .accessibilityLabel("Play \(song.title)")
                             .disabled(audioManager.isImporting)
                         }
@@ -468,7 +466,7 @@ private struct LibraryContent: View {
                             VStack(alignment: .leading, spacing: 5) {
                                 Color.clear.aspectRatio(1, contentMode: .fit).overlay {
                                     GeometryReader { proxy in
-                                        AlbumArtwork(song: first, size: proxy.size.width, theme: theme)
+                                        AlbumArtwork(song: first, size: proxy.size.width)
                                     }
                                 }
                                 Text(album.title).font(.headline).lineLimit(2)
@@ -476,7 +474,7 @@ private struct LibraryContent: View {
                                     .font(.caption).lineLimit(1)
                             }.multilineTextAlignment(.leading)
                         }
-                        .buttonStyle(PlayerButtonStyle(pressedScale: 0.97))
+                        .buttonStyle(PlayerButtonStyle())
                     }
                 }
             }.padding()
@@ -522,7 +520,7 @@ private struct LibraryContent: View {
                 }
                 .scrollIndicators(.hidden)
             }
-            .background(theme.paperColor)
+            .background(Palette.paper.ground)
         }
         .sensoryFeedback(.success, trigger: dropMessage) { _, message in message != nil }
         .task(id: dropMessage) {
@@ -606,7 +604,7 @@ private struct LibraryContent: View {
                 Button {
                     collapsed.formSymmetricDifference([context])
                 } label: { header }
-                .buttonStyle(PlayerButtonStyle(pressedScale: 0.98))
+                .buttonStyle(PlayerButtonStyle())
                 .sensoryFeedback(.selection, trigger: collapsed.contains(context))
             }
         }
@@ -656,7 +654,7 @@ private struct LibraryContent: View {
                             }
                         } label: {
                             RouteIcon(.tag, size: 20)
-                                .foregroundStyle(isExpanded ? theme.paperColor : Color.black)
+                                .foregroundStyle(isExpanded ? Palette.paper.ground : Color.black)
                                 .padding(7).background(isExpanded ? Color.black : .clear, in: Circle())
                         }
                         .accessibilityLabel("Tags for \(song.title)")
@@ -712,7 +710,7 @@ private struct LibraryContent: View {
             }
         } label: {
             HStack(spacing: 12) {
-                AlbumArtwork(song: song, size: 54, theme: theme).accessibilityHidden(true)
+                AlbumArtwork(song: song, size: 54).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(song.title)
                         .font(.headline.bold())
@@ -735,7 +733,7 @@ private struct LibraryContent: View {
             .frame(minHeight: 44)
             .contentShape(Rectangle())
         }
-        .buttonStyle(PlayerButtonStyle(pressedScale: 0.98))
+        .buttonStyle(PlayerButtonStyle())
         .accessibilityValue(selecting ? (selected ? "Selected" : "Not selected") : "")
         .accessibilityHint(selecting ? "Toggles selection." : "Plays this song and locks the queue.")
     }
@@ -822,7 +820,7 @@ private struct TagEditor: View {
             .background(.black.opacity(isTagged ? 0.16 : 0.05))
             .contentShape(Rectangle())
         }
-        .buttonStyle(PlayerButtonStyle(pressedScale: 0.95))
+        .buttonStyle(PlayerButtonStyle())
         .sensoryFeedback(.selection, trigger: count)
         .accessibilityLabel(context.tagName)
         .accessibilityValue(isTagged ? "On" : (count == 0 ? "Off" : "Partially selected"))

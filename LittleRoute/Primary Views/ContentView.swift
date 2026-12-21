@@ -17,14 +17,12 @@ struct ContentView: View {
     @State private var showImportResult = false
     @State private var showExpandedMap = false
     @State private var showSettings = false
-    @AppStorage(AppTheme.storageKey) private var themeRaw = AppTheme.defaultTheme.rawValue
     @AppStorage("adaptationEnabled") private var adaptationEnabled = false
     @AppStorage("contextLocked") private var contextLocked = false
     @Environment(\.effectsEnabled) private var effectsEnabled
     @State private var showDetails = false
     @State private var transportTap = 0
 
-    private var theme: AppTheme { AppTheme.current(from: themeRaw) }
     private var covered: Bool {
         queueDrawerOpen || showLibrary || showExpandedMap || showSettings || showDetails || showFileImporter
     }
@@ -39,7 +37,7 @@ struct ContentView: View {
         .sensoryFeedback(.selection, trigger: covered) { _, opening in opening }
         .preferredColorScheme(.light)
         .sheet(isPresented: $queueDrawerOpen) {
-            QueueView(audioManager: audioManager, theme: theme)
+            QueueView(audioManager: audioManager)
         }
         .onChange(of: covered, initial: true) { _, covered in
             audioManager.setProgressVisible(!covered)
@@ -105,13 +103,13 @@ struct ContentView: View {
                             .accessibilityIdentifier("libraryStoreWarning")
                     } else if !audioManager.hasLibrarySongs {
                         Text("Your music, on the move.")
-                            .font(.routeTitle).tracking(-1)
+                            .type(.display)
                         Text("Add MP3s from Files, then group them by place.")
                             .font(.subheadline.weight(.medium))
                         Button { showFileImporter = true } label: {
                             Label { Text("Import Music") } icon: { RouteIcon(.add, size: 18) }
                                 .font(.headline).padding(.horizontal, 24).padding(.vertical, 15)
-                                .background(.black, in: Capsule()).foregroundStyle(theme.paperColor)
+                                .background(.black, in: Capsule()).foregroundStyle(Palette.paper.ground)
                         }
                         .disabled(audioManager.isImporting)
                         .accessibilityIdentifier("firstImport")
@@ -139,35 +137,15 @@ struct ContentView: View {
         }
         .buttonStyle(PlayerButtonStyle())
         .foregroundStyle(.black)
-        .background(theme.paperColor.ignoresSafeArea())
+        .background(Palette.paper.ground.ignoresSafeArea())
     }
 
     private var topBar: some View {
         HStack(spacing: 0) {
             Text("LittleRoute")
-                .font(.routeWordmark).tracking(-1.4).lineLimit(1).minimumScaleFactor(0.6)
+                .type(.display).lineLimit(1).minimumScaleFactor(0.6)
                 .accessibilityAddTraits(.isHeader)
             Spacer(minLength: 4)
-            Menu {
-                Picker("Theme", selection: Binding(get: { theme }, set: { themeRaw = $0.rawValue })) {
-                    ForEach(AppTheme.allCases, id: \.self) { choice in
-                        Text(choice.rawValue).tag(choice)
-                    }
-                }
-            } label: {
-                ZStack {
-                    ForEach(Array(AppTheme.allCases.filter { $0 != theme }.enumerated()), id: \.element) { index, choice in
-                        Circle().fill(choice.paperColor)
-                            .shadow(color: .black.opacity(0.22), radius: 2, y: 1)
-                            .frame(width: 18, height: 18)
-                            .offset(x: index == 0 ? 0 : (index == 1 ? -8 : 8), y: index == 0 ? -8 : 6)
-                    }
-                }
-                .frame(width: 48, height: 44).contentShape(Rectangle())
-            }
-            .accessibilityLabel("Change theme").accessibilityValue(theme.rawValue)
-            .accessibilityIdentifier("changeTheme")
-            .sensoryFeedback(.selection, trigger: themeRaw)
             Button { showSettings = true } label: { RouteIcon(.settings) }
                 .offset(y: 4)
                 .accessibilityLabel("Settings").accessibilityIdentifier("openSettings")
@@ -178,7 +156,7 @@ struct ContentView: View {
     private func cover(size: CGFloat) -> some View {
         let mapSize = size * 0.52
         return Button { showExpandedMap = true } label: {
-            AlbumArtwork(song: audioManager.currentSong, size: size, theme: theme)
+            AlbumArtwork(song: audioManager.currentSong, size: size)
                 .clipShape(RoundedRectangle(cornerRadius: size * 0.34, style: .continuous))
                 .overlay {
                     if contextDetector.snapshot != nil && !covered && !contextLocked {
@@ -202,7 +180,7 @@ struct ContentView: View {
                         .padding(.bottom, size * 0.12)
                 }
         }
-        .buttonStyle(PlayerButtonStyle(pressedScale: 0.975))
+        .buttonStyle(PlayerButtonStyle())
         .accessibilityLabel("Expand Map")
         .accessibilityIdentifier("expandContextMap")
     }
@@ -214,7 +192,7 @@ struct ContentView: View {
             }
             .font(.subheadline.bold()).lineLimit(2)
             .padding(.horizontal, 16).padding(.vertical, 10)
-            .routeGlass(in: Capsule(), tint: (theme == .lemon ? AppTheme.lime : .lemon).paperColor.opacity(0.84))
+            .routeGlass(in: Capsule(), tint: Palette.paper.tone.opacity(0.84))
         }
         .accessibilityIdentifier("musicDetails")
         .padding(.trailing, 60)
@@ -224,7 +202,7 @@ struct ContentView: View {
     private var track: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(audioManager.currentSong?.title ?? "Choose a song")
-                .font(.routeTitle).tracking(-1.3).lineLimit(2)
+                .type(.display).lineLimit(2)
                 .minimumScaleFactor(0.75).accessibilityAddTraits(.isHeader)
             HStack {
                 Text(audioManager.currentSong?.artist ?? "Unknown Artist")
@@ -251,19 +229,19 @@ struct ContentView: View {
             Spacer()
             Button { transportTap += 1; audioManager.previous() } label: {
                 RouteIcon(.previous, size: 31)
-                    .frame(width: 52, height: 52).routeGlass(in: Circle())
+                    .frame(width: 52, height: 52).surface(in: Circle())
             }.accessibilityLabel("Previous song")
             Spacer()
             Button { transportTap += 1; audioManager.musicPlayPause() } label: {
                 RouteIcon(audioManager.isPaused ? .play : .pause, size: 36)
-                    .foregroundStyle(theme.paperColor)
+                    .foregroundStyle(Palette.paper.ground)
                     .frame(width: 74, height: 74).background(.black, in: Circle())
             }.accessibilityLabel(audioManager.isPaused ? "Play" : "Pause")
                 .offset(y: -6)
             Spacer()
             Button { transportTap += 1; audioManager.skip() } label: {
                 RouteIcon(.next, size: 31)
-                    .frame(width: 52, height: 52).routeGlass(in: Circle())
+                    .frame(width: 52, height: 52).surface(in: Circle())
             }.accessibilityLabel("Next song")
             Spacer()
             Button { audioManager.cycleRepeatMode() } label: {
@@ -287,7 +265,7 @@ struct ContentView: View {
             Button { showFileImporter = true } label: {
                 RouteIcon(.add, size: 16)
                     .frame(width: 32, height: 32)
-                    .background(.black, in: Circle()).foregroundStyle(theme.paperColor)
+                    .background(.black, in: Circle()).foregroundStyle(Palette.paper.ground)
             }
             .offset(y: -5)
             .accessibilityLabel("Import songs")
@@ -297,15 +275,15 @@ struct ContentView: View {
             }
                 .accessibilityLabel("Queue").accessibilityIdentifier("openQueue")
         }
-        .buttonStyle(PlayerButtonStyle(pressedScale: 0.95))
+        .buttonStyle(PlayerButtonStyle())
     }
 
     private func footerLabel(_ title: LocalizedStringKey, icon: RouteIcon.Mark) -> some View {
         let badge = RouteIcon(icon, size: 17)
-            .foregroundStyle(theme.paperColor)
+            .foregroundStyle(Palette.paper.ground)
             .frame(width: 32, height: 32)
             .background(.black, in: Circle())
-        let text = Text(title).font(.custom("Syne-Bold", size: 16, relativeTo: .headline))
+        let text = Text(title).font(TypeStyle.label.font)
         return ViewThatFits(in: .horizontal) {
             HStack(spacing: 6) {
                 if icon == .library { badge }
@@ -319,7 +297,7 @@ struct ContentView: View {
         }
         .padding(6)
         .frame(maxWidth: .infinity, minHeight: 44)
-        .routeGlass(in: Capsule())
+        .surface(in: Capsule())
     }
 
     private var contextSummary: String {
@@ -359,9 +337,9 @@ struct ContentView: View {
                     }
                     LabeledContent("Songs in queue", value: audioManager.songQueue.count.formatted())
                 }
-                .paperRows(theme)
+                .paperRows()
             }
-            .paperForm(theme)
+            .paperForm()
             .navigationTitle("Why This Music?")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { Button("Done") { showDetails = false } }
