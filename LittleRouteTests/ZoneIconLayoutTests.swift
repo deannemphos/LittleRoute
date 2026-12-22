@@ -22,6 +22,11 @@ struct ZoneIconLayoutTests {
 
     private func distance(_ a: Geometry.Point, _ b: Geometry.Point) -> Double { hypot(a.x - b.x, a.y - b.y) }
 
+    @Test func badgeStaysInsideTheSpaceKeptClearForIcons() {
+        #expect(ZoneIconLayout.badge / 2 <= ZoneIconLayout.reach)
+        #expect(ZoneIconLayout.badge > ZoneIconLayout.size)
+    }
+
     @Test func iconsClearZoneEdgesTheCharacterAndTheRim() throws {
         let geometry = try town()
         let scale = ZoneIconLayout.metersPerPoint(bounds)
@@ -41,7 +46,7 @@ struct ZoneIconLayoutTests {
                                                   y: spot.y + sin(angle) * reach * scale)
                         #expect(region.contains(edge, clearance: 0))
                         let x = abs(edge.x - centre.x) / scale, y = abs(edge.y - centre.y) / scale
-                        #expect(max(x, y) > Size.character / 2)
+                        #expect(max(x, y) > Size.mapCharacter / 2)
                         #expect(hypot(x, y) < Size.map / 2)
                     }
                 }
@@ -80,6 +85,6 @@ struct ZoneIconLayoutTests {
         let first = try #require(ZoneIconLayout.choose(from: spots, centre: .init(x: 0, y: 0), metersPerPoint: scale))
         let moved = ZoneIconLayout.choose(from: spots, centre: first, metersPerPoint: scale)
         #expect(moved != first)
-        if let moved { #expect(distance(moved, first) / scale > Size.character / 2 + ZoneIconLayout.reach) }
+        if let moved { #expect(distance(moved, first) / scale > Size.mapCharacter / 2 + ZoneIconLayout.reach) }
     }
 }

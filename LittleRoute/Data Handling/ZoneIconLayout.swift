@@ -6,6 +6,8 @@ import CoreGraphics
 /// when its spot gets too close to the character or the rim.
 enum ZoneIconLayout {
     static let size: CGFloat = 20
+    /// The solid circle behind each icon, inside the space `reach` keeps clear.
+    static let badge: CGFloat = 28
     static let edgeGap: CGFloat = 2
     static let characterGap: CGFloat = 4
 
@@ -43,7 +45,7 @@ enum ZoneIconLayout {
         spots.first { spot in
             let x = abs(spot.x - centre.x) / metersPerPoint
             let y = abs(spot.y - centre.y) / metersPerPoint
-            let half = Size.character / 2
+            let half = Size.mapCharacter / 2
             return hypot(x, y) + reach + edgeGap <= Size.map / 2
                 && hypot(max(0, x - half), max(0, y - half)) >= reach + characterGap
         }

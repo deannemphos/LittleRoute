@@ -315,6 +315,77 @@ final class DetectorFlowTests {
         #expect(town.1 == 70)
     }
 
+    @Test func disabledContextYieldsItsGroundToTheNextClosest() async {
+        let detector = detector()
+        deliver(0)
+        detector.start()
+        provider.requests[0](.success([place(.nightlife, metersEast: 0), place(.restaurant, metersEast: 20)]))
+        await detector.waitForPendingGeometry()
+        #expect(detector.geographicContext == .nightlife)
+        #expect(detector.candidateContext == .nightlife)
+
+        detector.setContext(.nightlife, enabled: false)
+        #expect(detector.candidateContext == nil)
+        await detector.waitForPendingGeometry()
+        #expect(detector.geographicContext == .restaurant)
+        #expect(detector.zones.map(\.context) == [.restaurant])
+        #expect(detector.snapshot?.regions.contains { $0.context == .nightlife } == false)
+        for time in stride(from: 5.0, through: 30.0, by: 5) { deliver(time) }
+        #expect(detector.confirmedContext == .restaurant)
+        #expect(self.detector().disabledContexts == [.nightlife])
+
+        detector.setContext(.nightlife, enabled: true)
+        await detector.waitForPendingGeometry()
+        #expect(detector.geographicContext == .nightlife)
+        #expect(provider.requests.count == 1)
+        #expect(self.detector().disabledContexts.isEmpty)
+        detector.stop()
+    }
+
+    @Test func disabledContextSilencesCustomPlacesWithoutDeletingThem() async throws {
+        let home = try #require(CustomPlace(name: "Home", latitude: 0, longitude: 0, contextKey: "home"))
+        let detector = detector()
+        detector.addCustomPlace(home)
+        detector.setContext(.home, enabled: false)
+        deliver(0)
+        detector.start()
+        provider.requests[0](.success([]))
+        await detector.waitForPendingGeometry()
+        #expect(detector.geographicContext == .traveling)
+        #expect(detector.customPlaces == [home])
+        detector.setContext(.home, enabled: true)
+        await detector.waitForPendingGeometry()
+        #expect(detector.geographicContext == .home)
+        detector.stop()
+    }
+
+    @Test func disabledWeatherNeitherScoresNorDampsPlaces() async {
+        let weather = Weather()
+        let detector = ContextDetector(poiProvider: provider, store: store, weatherProvider: weather)
+        detector.now = { self.clock }
+        deliver(0)
+        detector.start()
+        weather.requests[0](.rainy)
+        provider.requests[0](.success([place(.park, metersEast: 0)]))
+        await detector.waitForPendingGeometry()
+        #expect(detector.contextScores[.rainy] == ContextClassifier.weatherScore)
+        let damped = detector.contextScores[.park] ?? 0
+
+        detector.setContext(.rainy, enabled: false)
+        await detector.waitForPendingGeometry()
+        #expect(detector.contextScores[.rainy] == nil)
+        #expect(detector.contextScores[.park] ?? 0 > damped)
+        detector.stop()
+    }
+
+    @Test func fallbackContextsCannotBeDisabled() {
+        let detector = detector()
+        for context in [MusicContext.traveling, .all, .driving] {
+            detector.setContext(context, enabled: false)
+        }
+        #expect(detector.disabledContexts.isEmpty)
+    }
+
     @Test func customPlacesKeepTheirChosenRadius() async throws {
         let detector = detector()
         detector.addCustomPlace(try #require(CustomPlace(name: "Farm", latitude: 0, longitude: 0,

@@ -35,6 +35,11 @@ final class ContextDetector {
     nonisolated static let customPlaceContexts: [MusicContext] = MusicContext.allCases.filter {
         !Set<MusicContext>([.all, .rainy, .snowy, .traveling, .driving]).contains($0)
     }
+    nonisolated static let disabledContextsDefaultsKey = "disabledContexts"
+    // Traveling is what remains when nothing else claims the ground, so it stays on.
+    nonisolated static let disableableContexts: [MusicContext] = MusicContext.allCases.filter {
+        customPlaceContexts.contains($0) || $0 == .rainy || $0 == .snowy
+    }
     private let coreRadius: Double = 370
     private let cacheLifetime: TimeInterval = 600
 
@@ -55,6 +60,7 @@ final class ContextDetector {
     private(set) var bufferedContext: MusicContext?
     private(set) var bufferExpiry: Date?
     private(set) var customPlaces: [CustomPlace] = []
+    private(set) var disabledContexts: Set<MusicContext> = []
     private var transition: ContextTransitionState
 
     var candidateContext: MusicContext? { transition.candidate.flatMap(MusicContext.init(storageKey:)) }
@@ -148,6 +154,29 @@ final class ContextDetector {
            let places = try? JSONDecoder().decode([CustomPlace].self, from: data) {
             customPlaces = places
         }
+        if let data = store.data(forKey: Self.disabledContextsDefaultsKey),
+           let keys = try? JSONDecoder().decode([String].self, from: data) {
+            disabledContexts = Set(keys.compactMap(MusicContext.init(storageKey:)))
+                .intersection(Self.disableableContexts)
+        }
+    }
+
+    func setContext(_ context: MusicContext, enabled: Bool) {
+        guard Self.disableableContexts.contains(context), disabledContexts.contains(context) == enabled else { return }
+        if enabled {
+            disabledContexts.remove(context)
+        } else {
+            disabledContexts.insert(context)
+            if candidateContext == context { transition.resetCandidate() }
+            if bufferedContext == context {
+                clearBuffer()
+                persistState()
+            }
+        }
+        store.set(try? JSONEncoder().encode(disabledContexts.map(\.storageKey).sorted()),
+                  forKey: Self.disabledContextsDefaultsKey)
+        lastProcessedFix = nil
+        redrawZones()
     }
 
     func addCustomPlace(_ place: CustomPlace) {
@@ -173,6 +202,10 @@ final class ContextDetector {
         } catch {
             Log.context.error("Custom places could not be saved")
         }
+        redrawZones()
+    }
+
+    private func redrawZones() {
         // Redraws the zones now; a switch still needs the usual stable evidence.
         // Only the last successful search's coverage is known, and only while
         // it is fresh. Failing searches publish custom places alone, which can
@@ -374,12 +407,12 @@ final class ContextDetector {
         }
         var records: [String: ContextClassifier.Zone] = [:]
         for region in cache where !customOnly {
-            for zone in region.zones { records[zone.id] = zone }
+            for zone in region.zones where !disabledContexts.contains(zone.context) { records[zone.id] = zone }
         }
         records = scaledByDensity(records, around: location, projection: projection)
         for place in customPlaces where place.isValid {
             guard let context = MusicContext(storageKey: place.contextKey),
-                  Self.customPlaceContexts.contains(context) else { continue }
+                  Self.customPlaceContexts.contains(context), !disabledContexts.contains(context) else { continue }
             let distance = location.distance(from: CLLocation(latitude: place.latitude, longitude: place.longitude))
             let id = "custom-\(place.id.uuidString)"
             records[id] = ContextClassifier.Zone(
@@ -561,7 +594,9 @@ final class ContextDetector {
         let uninterrupted = lastProcessedFix.map { location.timestamp.timeIntervalSince($0) <= 15 } ?? false
         lastProcessedFix = location.timestamp
         tickDebt(isMoving: uninterrupted && (speed ?? 0) >= 0.5)
-        let weatherScores = ContextClassifier.applyWeather(to: baseScores, condition: highSpeed ? nil : latestWeather)
+        let weatherDisabled = ContextClassifier.weatherContext(for: latestWeather).map(disabledContexts.contains) ?? false
+        let weatherScores = ContextClassifier.applyWeather(to: baseScores,
+                                                           condition: highSpeed || weatherDisabled ? nil : latestWeather)
         let debtFree = highSpeed ? MusicContext.traveling : (ContextClassifier.winner(of: weatherScores) ?? .traveling)
         contextScores = Dictionary(uniqueKeysWithValues: weatherScores.map { context, score in
             (context, score * ContextClassifier.debtMultiplier(for: varietyEnabled ? debt(for: context) : 0))

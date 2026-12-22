@@ -232,6 +232,62 @@ final class LittleRouteUITests: XCTestCase {
     }
 
     @MainActor
+    func testDisablingAContextWarnsOnlyTheFirstTime() {
+        func openContexts(_ app: XCUIApplication) {
+            let settings = app.buttons["openSettings"]
+            XCTAssertTrue(settings.waitForExistence(timeout: 10))
+            XCTAssertTrue(settings.wait(for: \.isHittable, toEqual: true, timeout: 5))
+            settings.tap()
+            let title = app.navigationBars["Settings"]
+            // The simulator sometimes drops the first tap after a launch.
+            if !title.waitForExistence(timeout: 3) { settings.tap() }
+            XCTAssertTrue(title.waitForExistence(timeout: 10))
+            let contexts = app.buttons["activeContexts"]
+            // Along the left edge, where the equalizer's sliders cannot catch the drag.
+            for _ in 0..<5 where !contexts.isHittable {
+                app.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.7))
+                    .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.35)))
+            }
+            contexts.tap()
+            XCTAssertTrue(app.navigationBars["Active Contexts"].waitForExistence(timeout: 5))
+        }
+        func flip(_ toggle: XCUIElement) {
+            toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
+        }
+
+        var app = launch("-adaptationEnabled", "YES", "-contextDisablingAcknowledged", "NO")
+        openContexts(app)
+        var gym = app.switches["contextEnabled.gym"].firstMatch
+        let warning = app.alerts["Turn off this context?"]
+        XCTAssertTrue(gym.waitForExistence(timeout: 5))
+        if gym.value as? String == "0" { flip(gym) } // left off by an interrupted run
+        expect(gym, value: "1")
+        flip(gym)
+        XCTAssertTrue(warning.waitForExistence(timeout: 5))
+        attach(app, "Context warning")
+        warning.buttons["Cancel"].tap()
+        expect(gym, value: "1")
+        flip(gym)
+        XCTAssertTrue(warning.waitForExistence(timeout: 5))
+        warning.buttons["Turn Off"].tap()
+        expect(gym, value: "0")
+        attach(app, "Active contexts")
+        app.terminate()
+
+        app = launch("-adaptationEnabled", "YES")
+        openContexts(app)
+        gym = app.switches["contextEnabled.gym"].firstMatch
+        expect(gym, value: "0")
+        flip(gym)
+        expect(gym, value: "1")
+        flip(gym)
+        expect(gym, value: "0")
+        XCTAssertFalse(app.alerts.firstMatch.exists)
+        flip(gym)
+        expect(gym, value: "1")
+    }
+
+    @MainActor
     func testLiquidGlassSettingSurvivesARelaunch() {
         let app = launch("--sample-library")
         func setGlass(_ on: Bool) {

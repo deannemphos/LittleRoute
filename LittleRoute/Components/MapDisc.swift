@@ -103,7 +103,7 @@ private struct ZoneMap: View {
                     let centre = location.map(snapshot.point) ??
                         .init(x: (bounds.minX + bounds.maxX) / 2, y: (bounds.minY + bounds.maxY) / 2)
                     let contexts = Dictionary(uniqueKeysWithValues: snapshot.regions.map { ($0.id, $0.context) })
-                    let iconSize = ZoneIconLayout.size * size.width / Size.map
+                    let badge = ZoneIconLayout.badge * size.width / Size.map
                     var icons: [(context: MusicContext, centre: CGPoint)] = []
                     var entering = Path()
                     func place(_ point: ContextZoneGeometry.Point) -> CGPoint {
@@ -122,8 +122,14 @@ private struct ZoneMap: View {
                         } else if context != .traveling {
                             canvas.fill(path, with: .color(palette.shade.opacity(0.4)), style: FillStyle(eoFill: true))
                         }
-                        if context == active || context != .traveling,
-                           let spot = ZoneIconLayout.choose(from: snapshot.iconSpots[region.id] ?? [], centre: centre,
+                        guard context == active || context != .traveling else {
+                            if context == candidate { entering.addPath(path) }
+                            continue
+                        }
+                        canvas.fill(path, with: .tiledImage(context.texture.image,
+                                                            origin: place(.init(x: 0, y: 0))),
+                                    style: FillStyle(eoFill: true))
+                        if let spot = ZoneIconLayout.choose(from: snapshot.iconSpots[region.id] ?? [], centre: centre,
                                                             metersPerPoint: ZoneIconLayout.metersPerPoint(bounds)) {
                             icons.append((context, place(spot)))
                         }
@@ -133,17 +139,21 @@ private struct ZoneMap: View {
                                   style: StrokeStyle(lineWidth: 1.5, lineJoin: .round, dash: [5, 5]))
                     for icon in icons {
                         guard let symbol = canvas.resolveSymbol(id: icon.context) else { continue }
-                        canvas.draw(symbol, in: CGRect(x: icon.centre.x - iconSize / 2, y: icon.centre.y - iconSize / 2,
-                                                       width: iconSize, height: iconSize))
+                        canvas.draw(symbol, in: CGRect(x: icon.centre.x - badge / 2, y: icon.centre.y - badge / 2,
+                                                       width: badge, height: badge))
                     }
                 } symbols: {
                     ForEach(Array(Set(snapshot.regions.map(\.context))), id: \.self) { context in
-                        ContextIcon(context: context, size: ZoneIconLayout.size).foregroundStyle(palette.ink).tag(context)
+                        ContextIcon(context: context, size: ZoneIconLayout.size)
+                            .foregroundStyle(context.palette.ink)
+                            .frame(width: ZoneIconLayout.badge, height: ZoneIconLayout.badge)
+                            .background(context.palette.ground, in: Circle())
+                            .tag(context)
                     }
                 }
             }
             GeometryReader { proxy in
-                Character(pose: .at(context), size: Size.character * proxy.size.width / Size.map)
+                Character(pose: .at(context), size: Size.mapCharacter * proxy.size.width / Size.map)
                     .frame(width: proxy.size.width, height: proxy.size.height)
             }
         }
