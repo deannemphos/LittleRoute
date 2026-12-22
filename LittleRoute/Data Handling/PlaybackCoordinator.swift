@@ -124,7 +124,7 @@ final class PlaybackCoordinator {
         }
     }
 
-    static var isTesting: Bool {
+    nonisolated static var isTesting: Bool {
         #if DEBUG
         let process = ProcessInfo.processInfo
         return process.arguments.contains("--ui-testing") ||

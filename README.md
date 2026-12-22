@@ -30,22 +30,30 @@ instead of accepting changes into a temporary store.
 
 ## Player
 
-Tap the color swatches beside LittleRoute to switch between Cherry, Lemon,
-Paper, and Lime. The rounded cover uses embedded MP3 artwork or a generated
-route print. Tap its center to expand Music Zones or the context tag to see
-why a context is active. The plus beside Library imports multiple MP3s, and
-Queue opens Up next.
+The place sets everything on screen: ground, art, character, map and accent
+follow the current `MusicContext`. People never pick a theme. Names for the art,
+icons and palettes come from `storageKey`.
 
-In My Music, switch to Contexts and drag songs onto the colored bubbles.
-Scroll the bubbles sideways to reach more contexts. Select multiple songs
-and tap a bubble to add a tag without removing existing tags.
+The map sits on the spinning cover; tap it for the full map. Before location is
+allowed a pin takes its place and asks. The track slides under a fixed playhead.
+The row under it names the playback device and opens the system route picker.
 
-Albums groups imported MP3s by embedded album and album artist, falling back
-to the track artist. Tracks without album information appear in Unknown Album.
-Open an album and choose Select Visible to tag its tracks together.
+In Library, hold a song and drag it to a bubble to add that context. Tap a bubble
+to go inside, and double-tap a song there to take it out. Holding a song without
+moving opens Favorite, Play next and Delete. The sliders beside search hold
+Favorites, Recent, Albums and sorting. Contexts edits one song, or many at once.
+Opening Contexts from an album starts with its songs selected.
 
-Display typography uses [Syne](https://github.com/google/fonts/tree/main/ofl/syne),
-bundled under the [SIL Open Font License](LittleRoute/Syne-OFL.txt).
+Liquid Glass in Settings switches every filled control between solid, the default,
+and glass (`Design/Surface.swift`). The Contexts selection panel is always glass.
+Reduce Transparency, Low Energy and Low Power Mode keep everything solid.
+
+[Plus Jakarta Sans](https://github.com/google/fonts/tree/main/ofl/plusjakartasans)
+is bundled under the [SIL Open Font License](LittleRoute/PlusJakartaSans-OFL.txt).
+
+To see the design without a library, launch a debug build with
+`--ui-testing --sample-library --context beach` (any storage key), and optionally
+`--playing` or `--zones-fixture`.
 
 ## Listening zones
 
@@ -80,8 +88,8 @@ time-based rotation but retains confirmation. Weather and high-speed travel can
 affect the music without moving geographic polygons; the status distinguishes
 the geographic area, music context, and modifier reason.
 
-The disc includes an Expand Map action, a full-screen map with boundary legend,
-place details and a textual nearby-place list. Queue access and manual playback
+The full map shows the zones, nearby places as a list, why this music is playing,
+and the context lock. Queue access and manual playback
 remain available when location is denied. Background adaptation requests its
 permission upgrade separately. Low-quality or unavailable evidence keeps the
 last confirmed music rather than guessing a new context.
@@ -89,7 +97,7 @@ last confirmed music rather than guessing a new context.
 ## Playback and library
 
 Context queues contain exact tagged matches. When there are none, songs tagged
-All (shown as Fallback) are used; All is not a universal tag. An automatic
+All are used; All is not a universal tag. An automatic
 switch with neither keeps the surviving tracks in the previous playable queue.
 A current eligible song keeps its player and playhead. Transport, seek, library
 edits and newer context changes cancel obsolete fade work. Transitions use
@@ -97,21 +105,20 @@ cancellable fade-out/fade-in by default. Settings also offers immediate
 switching or finishing the current song. Launch restores a matching saved
 position without starting playback.
 
-MP3 imports have cancellation, progress and per-batch results, serialized updates, staged file
-replacement and save-failure compensation. Library deletion requires confirmation.
-Search and title/artist sorting do not filter the playback library. Tags without
-an automatic detector remain stored and are labeled accordingly.
+MP3 imports have cancellation, progress and per-file results, serialized updates, staged file
+replacement and save-failure compensation. `ImportSession` publishes them. A skipped duplicate
+can replace the library's copy from the results, keeping its contexts. Library deletion requires confirmation.
+Search and title/artist sorting do not filter the playback library.
 
-Tap a song title to play, the tag to edit contexts, or the heart to favorite.
-Recent keeps the last 50 plays locally and can be cleared. Shuffle defers
-recently played tracks. Use Preview Songs on the map to check matches without
-changing the queue or enabling location.
+Tap a song to play it; that locks the context until you unlock it in Settings or
+the full map. Rewind restarts a song after its first three seconds. Recent keeps the last 50 plays locally and can be cleared. Shuffle defers
+recently played tracks. Use Songs by context on the map to check matches
+without changing the queue.
 
 Artwork requests are track-bound and downsampled off the main actor. Progress
 updates live in a separate seek-control view. Decorative motion stops when hidden,
 backgrounded or Reduce Motion is enabled. Low Energy and iOS Low Power Mode
-disable disc rotation and spectrum analysis. The disc previews zone outlines;
-tap it to open the interactive map. Tap the status below Queue for details.
+stop the cover and the icons' moves and turn glass solid.
 
 ## Validation and release limitations
 
@@ -135,16 +142,14 @@ does not prove a provisioning fault.
 
 General playlists, streaming and dual-player crossfade remain deferred.
 
-## Equalizer, visualizer and custom places
+## Equalizer and custom places
 
 The app plays through one `AVAudioEngine` (`EnginePlayer.swift`): players feed a
 mixer, a five-band equalizer, then the output. Settings (the gear button) holds
-the equalizer; gains are stored in UserDefaults and apply to all playback. The
-main view's spectrum bars read a tap after the equalizer, and the tap only runs
-while the bars are visible, playing, foregrounded and Reduce Motion is off. Unit
-tests still inject `AVAudioPlayer`, so the engine path, the equalizer's sound and
-the visualizer's level calibration have only been reviewed, not heard: qualify
-them on a device, including interruptions and route changes.
+the equalizer; gains are stored in UserDefaults and apply to all playback. Unit
+tests still inject `AVAudioPlayer`, so the engine path and the equalizer's sound
+have only been reviewed, not heard: qualify them on a device, including
+interruptions and route changes.
 
 The Places tab in Settings adds custom points of interest: a name, a pin, a
 radius and the music context to play there, including Home and Work. They join

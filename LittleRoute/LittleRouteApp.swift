@@ -54,6 +54,7 @@ struct LittleRouteApp: App {
     @AppStorage("backgroundAdaptationEnabled") private var backgroundAdaptationEnabled = false
     @AppStorage("contextLocked") private var contextLocked = false
     @AppStorage("lowEnergy") private var lowEnergy = false
+    @AppStorage(Surface.glassKey) private var liquidGlass = false
     @AppStorage("zoneDwell") private var dwell = 30.0
     @AppStorage("musicTransition") private var transition = MusicTransition.fade
     @State private var lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
@@ -99,6 +100,7 @@ struct LittleRouteApp: App {
     let storeHealth: ModelStoreHealth
 
     init() {
+        PaperBars.install()
         let (container, health) = Self.makeModelContainer()
         sharedModelContainer = container
         storeHealth = health
@@ -126,6 +128,11 @@ struct LittleRouteApp: App {
         #endif
         let coordinator = PlaybackCoordinator(detector: detector, audio: AudioPlayerManager.shared, location: handler,
                                               modelContext: container.mainContext, storeHealth: health)
+        #if DEBUG
+        if SampleLibrary.isRequested {
+            SampleLibrary.install(in: container.mainContext, audio: AudioPlayerManager.shared)
+        }
+        #endif
         _locationHandler = State(initialValue: handler)
         _contextDetector = State(initialValue: detector)
         _playbackCoordinator = State(initialValue: coordinator)
@@ -211,6 +218,7 @@ struct LittleRouteApp: App {
                 .environment(contextDetector)
                 .environment(\.modelStoreHealth, storeHealth)
                 .environment(\.effectsEnabled, !lowEnergy && !lowPower)
+                .environment(\.surface, liquidGlass ? .glass : .solid)
                 .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange)) { _ in
                     lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
                 }
@@ -226,6 +234,11 @@ struct LittleRouteApp: App {
                     }
                 }
                 #if DEBUG
+                .task {
+                    if SampleLibrary.hasImport {
+                        await SampleLibrary.importFiles(into: sharedModelContainer.mainContext, audio: .shared)
+                    }
+                }
                 .task {
                     if PlaybackCoordinator.isTesting, let previewProvider {
                         previewProvider.start()

@@ -424,7 +424,7 @@ final class DetectorFlowTests {
         detector.stop()
     }
 
-    @Test func visualizerBandsAndCustomPlaceValidation() throws {
+    @Test func customPlaceValidation() throws {
         try FeatureChecks.run()
     }
 
