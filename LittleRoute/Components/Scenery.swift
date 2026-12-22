@@ -29,10 +29,11 @@ struct Character: View {
     }
 
     let pose: Pose
+    var size = Size.character
 
     var body: some View {
         Image("character-\(pose.asset)").interpolation(.none).resizable()
-            .frame(width: Size.character, height: Size.character)
+            .frame(width: size, height: size)
             .accessibilityHidden(true)
     }
 }

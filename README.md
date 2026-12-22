@@ -34,7 +34,8 @@ The place sets everything on screen: ground, art, character, map and accent
 follow the current `MusicContext`. People never pick a theme. Names for the art,
 icons and palettes come from `storageKey`.
 
-The map sits on the spinning cover; tap it for the full map. Before location is
+The map sits on the spinning cover, with the character at its centre and an icon in each
+zone that has room; tap it for the full map. Before location is
 allowed a pin takes its place and asks. The track slides under a fixed playhead.
 The row under it names the playback device and opens the system route picker.
 

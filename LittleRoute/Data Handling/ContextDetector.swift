@@ -92,7 +92,7 @@ final class ContextDetector {
     @ObservationIgnored private var searchFailures = 0
     @ObservationIgnored private var highSpeed = false
     @ObservationIgnored private var lastDebtFreeWinner: MusicContext?
-    @ObservationIgnored private var geometryWorker: Task<ContextZoneGeometry, Error>?
+    @ObservationIgnored private var geometryWorker: Task<(ContextZoneGeometry, [String: [ContextZoneGeometry.Point]]), Error>?
     @ObservationIgnored private var geometryTask: Task<Void, Never>?
     @ObservationIgnored private var cache: [CachedRegion] = []
     @ObservationIgnored private var publishedSources: [GeometrySource] = []
@@ -428,19 +428,23 @@ final class ContextDetector {
             return
         }
         let interval = Log.zoneGeometry.beginInterval("Build Zones", id: Log.zoneGeometry.makeSignpostID())
-        let worker = Task.detached(priority: .utility) { try ContextZoneGeometry.build(sites: sites, bounds: bounds) }
+        let seed = ZoneIconLayout.seed(latitude: projection.latitude, longitude: projection.longitude)
+        let worker = Task.detached(priority: .utility) {
+            let geometry = try ContextZoneGeometry.build(sites: sites, bounds: bounds)
+            return (geometry, try ZoneIconLayout.spots(in: geometry, seed: seed))
+        }
         geometryWorker = worker
         geometryTask = Task { @MainActor [weak self] in
             defer { Log.zoneGeometry.endInterval("Build Zones", interval) }
             do {
-                let geometry = try await worker.value
+                let (geometry, iconSpots) = try await worker.value
                 guard let self, !Task.isCancelled, self.running, self.geometryGeneration == generation else { return }
                 let previous = self.lastValidLocation.flatMap { location in
                     self.snapshot.flatMap { $0.geometry.context(at: $0.point(for: location)) }
                 }
                 // The snapshot is only as fresh as the search behind it.
                 let snapshot = ContextZoneSnapshot(geometry: geometry, projection: projection, generatedAt: searchedAt,
-                                                   knownOnly: customOnly)
+                                                   knownOnly: customOnly, iconSpots: iconSpots)
                 self.snapshot = snapshot
                 self.zones = nearby
                 self.publishedBounds = bounds

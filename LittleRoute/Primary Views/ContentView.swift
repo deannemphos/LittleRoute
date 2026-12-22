@@ -74,7 +74,7 @@ struct ContentView: View {
     }
 
     private var player: some View {
-        PlayerScreen(context: audio.currentContext, pose: .at(audio.currentContext),
+        PlayerScreen(context: audio.currentContext, pose: located ? nil : .at(audio.currentContext),
                      onSettings: { showSettings = true }) {
             let spinning = !audio.isPaused && !covered
             if located {

@@ -1,10 +1,11 @@
 import SwiftUI
 
 /// The shared frame of the player, first launch and the first import: ground and art behind,
-/// the character and the disc on top, and a deck of controls along the bottom.
+/// the disc and sometimes the character on top, and a deck of controls along the bottom.
 struct PlayerScreen<Disc: View, Deck: View>: View {
     let context: MusicContext
-    let pose: Character.Pose
+    /// The character in the corner, or nil when the disc already shows it.
+    let pose: Character.Pose?
     var onSettings: (() -> Void)?
     @ViewBuilder let disc: Disc
     /// Receives the height for control squares, or nil when they can be true squares.
@@ -18,7 +19,7 @@ struct PlayerScreen<Disc: View, Deck: View>: View {
             ZStack(alignment: .top) {
                 disc.padding(.top, Space.xs)
                 HStack(alignment: .top) {
-                    Character(pose: pose)
+                    if let pose { Character(pose: pose) }
                     Spacer()
                     if let onSettings {
                         IconButton(icon: .settings, label: "Settings", action: onSettings)

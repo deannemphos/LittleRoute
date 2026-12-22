@@ -1,7 +1,7 @@
 import SwiftUI
 import MapKit
 
-/// The live map, round, on top of the spinning cover. The listener is always the exact centre.
+/// The live map, round, on top of the spinning cover. The character is always the exact centre.
 struct MapDisc: View {
     let detector: ContextDetector
     let location: CLLocation?
@@ -13,7 +13,7 @@ struct MapDisc: View {
     var body: some View {
         DiscButton(label: "Open map", value: context.displayName, action: action) { size in
             Cover(song: song, size: size, spinning: spinning)
-            ZoneMap(detector: detector, location: location)
+            ZoneMap(detector: detector, location: location, context: context)
                 .frame(width: size * Size.map / Size.record, height: size * Size.map / Size.record)
                 .clipShape(Circle())
         }
@@ -86,6 +86,7 @@ private struct DiscButton<Content: View>: View {
 private struct ZoneMap: View {
     let detector: ContextDetector
     let location: CLLocation?
+    let context: MusicContext
     @Environment(\.palette) private var palette
 
     var body: some View {
@@ -102,15 +103,18 @@ private struct ZoneMap: View {
                     let centre = location.map(snapshot.point) ??
                         .init(x: (bounds.minX + bounds.maxX) / 2, y: (bounds.minY + bounds.maxY) / 2)
                     let contexts = Dictionary(uniqueKeysWithValues: snapshot.regions.map { ($0.id, $0.context) })
+                    let iconSize = ZoneIconLayout.size * size.width / Size.map
+                    var icons: [(context: MusicContext, centre: CGPoint)] = []
                     var entering = Path()
+                    func place(_ point: ContextZoneGeometry.Point) -> CGPoint {
+                        CGPoint(x: size.width / 2 + (point.x - centre.x) * scale,
+                                y: size.height / 2 - (point.y - centre.y) * scale)
+                    }
                     for region in geometry.regions {
                         guard let context = contexts[region.id] else { continue }
                         var path = Path()
                         for ring in [region.outline] + region.holes {
-                            path.addLines(ring.map {
-                                CGPoint(x: size.width / 2 + ($0.x - centre.x) * scale,
-                                        y: size.height / 2 - ($0.y - centre.y) * scale)
-                            })
+                            path.addLines(ring.map(place))
                             path.closeSubpath()
                         }
                         if context == active {
@@ -118,20 +122,29 @@ private struct ZoneMap: View {
                         } else if context != .traveling {
                             canvas.fill(path, with: .color(palette.shade.opacity(0.4)), style: FillStyle(eoFill: true))
                         }
+                        if context == active || context != .traveling,
+                           let spot = ZoneIconLayout.choose(from: snapshot.iconSpots[region.id] ?? [], centre: centre,
+                                                            metersPerPoint: ZoneIconLayout.metersPerPoint(bounds)) {
+                            icons.append((context, place(spot)))
+                        }
                         if context == candidate { entering.addPath(path) }
                     }
                     canvas.stroke(entering, with: .color(palette.ink),
                                   style: StrokeStyle(lineWidth: 1.5, lineJoin: .round, dash: [5, 5]))
+                    for icon in icons {
+                        guard let symbol = canvas.resolveSymbol(id: icon.context) else { continue }
+                        canvas.draw(symbol, in: CGRect(x: icon.centre.x - iconSize / 2, y: icon.centre.y - iconSize / 2,
+                                                       width: iconSize, height: iconSize))
+                    }
+                } symbols: {
+                    ForEach(Array(Set(snapshot.regions.map(\.context))), id: \.self) { context in
+                        ContextIcon(context: context, size: ZoneIconLayout.size).foregroundStyle(palette.ink).tag(context)
+                    }
                 }
             }
             GeometryReader { proxy in
-                let unit = proxy.size.width / Size.map
-                ZStack {
-                    Circle().fill(palette.accent.opacity(0.55)).frame(width: 44 * unit, height: 44 * unit)
-                    Circle().fill(.white).frame(width: 20 * unit, height: 20 * unit)
-                    Circle().fill(Color.routeBlack).frame(width: 13 * unit, height: 13 * unit)
-                }
-                .frame(width: proxy.size.width, height: proxy.size.height)
+                Character(pose: .at(context), size: Size.character * proxy.size.width / Size.map)
+                    .frame(width: proxy.size.width, height: proxy.size.height)
             }
         }
     }
