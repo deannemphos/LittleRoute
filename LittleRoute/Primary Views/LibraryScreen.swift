@@ -142,7 +142,7 @@ private struct LibraryContent: View {
                     IconButton(icon: .contexts, label: "Edit contexts") {
                         path.append(.contexts(shown.map(\.persistentModelID), selected: album != nil))
                     }
-                    .disabled(isEmpty || audio.isImporting)
+                    .disabled(shown.isEmpty || audio.isImporting)
                     IconButton(icon: .add, label: "Import music", action: musicPicker.open)
                         .disabled(audio.isImporting)
                         .accessibilityIdentifier("importMusic")
