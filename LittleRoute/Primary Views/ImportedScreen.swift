@@ -83,7 +83,7 @@ struct ImportedScreen: View {
     private func play(_ added: [Song]) {
         guard let first = added.first else { return }
         contextLocked = true
-        audio.playFromLibrary(first, songs: library)
+        audio.playFromLibrary(first, songs: added)
         path = []
     }
 }
