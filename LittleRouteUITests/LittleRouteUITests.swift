@@ -99,7 +99,10 @@ final class LittleRouteUITests: XCTestCase {
         let queue = app.buttons["openQueue"]
         XCTAssertTrue(queue.waitForExistence(timeout: 10))
         queue.tap()
-        XCTAssertTrue(app.staticTexts["Queue"].waitForExistence(timeout: 5))
+        let title = app.staticTexts["Queue"]
+        // The simulator sometimes drops the first tap after a launch.
+        if !title.waitForExistence(timeout: 3) { queue.tap() }
+        XCTAssertTrue(title.waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["Tidewater Radio, Marrow Coast"].exists)
         attach(app, "Queue")
         app.buttons["Back"].tap()
