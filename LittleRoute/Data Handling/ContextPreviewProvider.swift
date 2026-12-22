@@ -2,7 +2,7 @@
 import CoreLocation
 import MapKit
 
-/// Deterministic UI-test data; never substituted in a release build.
+/// Fixed test data for UI tests. Not used in release builds.
 @MainActor
 final class ContextPreviewProvider: POIProviding {
     var currentLocation: CLLocation?

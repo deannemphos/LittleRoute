@@ -1,9 +1,7 @@
 import CoreGraphics
 
-/// Where each zone's icon goes on the map disc. Sizes are points on a full-size disc.
-///
-/// Every spot has a fixed rank, so an icon stays put as the listener moves and only jumps
-/// when its spot gets too close to the character or the rim.
+/// Places each zone's icon on the map disc, in points at full size.
+/// Icons stay put until they get too close to the character or the rim.
 enum ZoneIconLayout {
     static let size: CGFloat = 20
     /// The solid circle behind each icon, inside the space `reach` keeps clear.

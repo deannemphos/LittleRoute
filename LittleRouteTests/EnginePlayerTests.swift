@@ -3,8 +3,7 @@ import Foundation
 import AVFoundation
 @testable import LittleRoute
 
-/// Generated audio on disk: EnginePlayer reads files, not Data, and the manager
-/// resolves imported songs to "<name>.mp3" inside its music directory.
+/// Creates audio files on disk, since EnginePlayer reads files.
 @MainActor
 private struct EngineFixture {
     let music: URL
@@ -33,8 +32,7 @@ private struct EngineFixture {
     }
 }
 
-/// The engine path AudioPlayerManager uses in production. Interruptions and
-/// route changes depend on the hardware session and stay device checks.
+/// Tests the player the app really uses. Interruptions and device changes need a real device.
 @MainActor
 @Suite(.serialized)
 struct EnginePlayerTests {
@@ -130,8 +128,7 @@ struct EnginePlayerTests {
         var finishes: [Bool] = []
         player.onFinish = { finishes.append($0) }
 
-        // Seeking and pausing stop the node, which fires the old schedule's
-        // completion early; neither may count as reaching the end.
+        // Seeking and pausing must not count as reaching the end.
         #expect(player.play())
         try await waitUntil { player.currentTime > 0.1 }
         player.currentTime = 0
@@ -150,7 +147,7 @@ struct EnginePlayerTests {
         try await waitUntil { !finishes.isEmpty }
         #expect(finishes == [true])
 
-        // A stopped player is terminal: its callback is gone and play() is refused.
+        // A stopped player cannot play again.
         let stopped = try fixture.player(seconds: 1)
         var stoppedFinishes: [Bool] = []
         stopped.onFinish = { stoppedFinishes.append($0) }

@@ -2,10 +2,8 @@ import AVFoundation
 import Observation
 import os
 
-/// The slice of AVAudioPlayer that AudioPlayerManager drives. AVAudioPlayer has
-/// no hook for an equalizer, so the app plays through
-/// EnginePlayer; the manager tests keep injecting real AVAudioPlayers, and
-/// EnginePlayerTests cover the engine path with generated audio files.
+/// The parts of AVAudioPlayer that AudioPlayerManager uses.
+/// The app plays through EnginePlayer because AVAudioPlayer has no equalizer.
 @MainActor
 protocol SongPlayer: AnyObject {
     var duration: TimeInterval { get }
@@ -21,8 +19,7 @@ protocol SongPlayer: AnyObject {
 
 extension AVAudioPlayer: SongPlayer {}
 
-/// The one audio engine: players -> mixer -> equalizer -> output. Also owns the
-/// equalizer gains.
+/// The shared audio engine and its equalizer.
 @MainActor
 @Observable
 final class AudioGraph {
@@ -46,8 +43,7 @@ final class AudioGraph {
         gain.isFinite ? min(max(gain, gainRange.lowerBound), gainRange.upperBound) : 0
     }
 
-    // A fixed format keeps the equalizer valid across route changes;
-    // the engine's own output mixer converts to whatever the hardware wants.
+    // A fixed format keeps the equalizer working when the output device changes.
     private static let format = AVAudioFormat(standardFormatWithSampleRate: 44_100, channels: 2)
 
     // MARK: Equalizer
@@ -87,7 +83,7 @@ final class AudioGraph {
 
     var engine: AVAudioEngine? { nodes?.engine }
 
-    /// Built on first playback, so tests and previews never open audio hardware.
+    /// Created on first playback, so tests and previews do not open audio hardware.
     private func graph() -> (engine: AVAudioEngine, input: AVAudioMixerNode, eq: AVAudioUnitEQ) {
         if let nodes { return nodes }
         let engine = AVAudioEngine()
@@ -119,7 +115,7 @@ final class AudioGraph {
         guard let nodes, node.engine === nodes.engine else { return }
         nodes.engine.detach(node)
         players -= 1
-        // An idle engine keeps the audio session busy and cannot be deactivated.
+        // A running engine keeps the audio session active.
         if players == 0 { nodes.engine.stop() }
     }
 
@@ -140,21 +136,20 @@ final class AudioGraph {
     }
 }
 
-/// One song on the shared engine. `stop()` is terminal, as AudioPlayerManager
-/// already treats it: a stopped player is detached and never reused.
+/// Plays one song on the shared engine. Cannot be reused after `stop()`.
 @MainActor
 final class EnginePlayer: SongPlayer {
     let duration: TimeInterval
     private(set) var isPlaying = false
-    /// true: the song played to its end. false: playback could not continue.
+    /// true if the song finished, false if playback failed.
     var onFinish: ((Bool) -> Void)?
 
     private let node = AVAudioPlayerNode()
     private let file: AVAudioFile
     private let sampleRate: Double
     private var startTime: TimeInterval = 0 // where the current schedule began
-    private var lastTime: TimeInterval = 0  // newest known position; outlives a stopped engine
-    private var scheduleID = 0              // retires completions from superseded schedules
+    private var lastTime: TimeInterval = 0 // last known position
+    private var scheduleID = 0 // used to ignore outdated completions
     private var attached = false
     private var fade: Task<Void, Never>?
     private var configurationObserver: NSObjectProtocol?
@@ -170,7 +165,7 @@ final class EnginePlayer: SongPlayer {
         guard !attached else { return true }
         AudioGraph.shared.attach(node, format: file.processingFormat)
         attached = true
-        // A route or sample-rate change stops the engine underneath us.
+        // Changing the output device or sample rate stops the engine.
         configurationObserver = NotificationCenter.default.addObserver(
             forName: .AVAudioEngineConfigurationChange, object: AudioGraph.shared.engine, queue: .main
         ) { [weak self] _ in
@@ -179,12 +174,11 @@ final class EnginePlayer: SongPlayer {
         return true
     }
 
-    // Every start reschedules from the remembered position, so a pause, a seek,
-    // an interruption and a stopped engine all resume the same way.
+    // Always reschedules from the last known position.
     func play() -> Bool {
         guard attached else { return false }
         if isPlaying { return true }
-        node.stop() // also resets the node's sample clock to zero
+        node.stop() // also resets the node's clock
         scheduleID += 1
         let first = min(AVAudioFramePosition(lastTime * sampleRate), file.length - 1)
         startTime = Double(first) / sampleRate
@@ -192,7 +186,7 @@ final class EnginePlayer: SongPlayer {
                              frameCount: AVAudioFrameCount(clamping: file.length - first), at: nil,
                              completionCallbackType: .dataPlayedBack,
                              completionHandler: Self.completion(for: self, schedule: scheduleID))
-        // Starting a node on a stopped engine raises an Objective-C exception.
+        // Playing on a stopped engine crashes.
         guard AudioGraph.shared.start() else {
             node.stop()
             return false
@@ -202,8 +196,7 @@ final class EnginePlayer: SongPlayer {
         return true
     }
 
-    // Built outside the main actor: the engine calls this on its own queue,
-    // both when the audio runs out and when the node is stopped early.
+    // Called on the engine's own queue, both at the end of the audio and on an early stop.
     nonisolated private static func completion(for player: EnginePlayer,
                                                schedule: Int) -> AVAudioPlayerNodeCompletionHandler {
         { [weak player] _ in
@@ -212,11 +205,7 @@ final class EnginePlayer: SongPlayer {
     }
 
     private func finished(schedule: Int) {
-        // An interruption or route change stops the engine before its handler
-        // reaches the main queue, so a completion from that stop can arrive
-        // while the schedule is still current. Only a completion with the
-        // engine still running means the audio ran out; the interruption and
-        // configuration handlers own the other cases.
+        // If the engine has stopped, this was an interruption or device change, not the end of the song.
         guard schedule == scheduleID, isPlaying, AudioGraph.shared.engine?.isRunning == true else { return }
         isPlaying = false
         lastTime = duration
@@ -237,7 +226,7 @@ final class EnginePlayer: SongPlayer {
 
     func pause() {
         guard isPlaying else { return }
-        _ = currentTime // capture the position before the node's clock resets
+        _ = currentTime // save the position before the node resets
         halt()
         AudioGraph.shared.pause()
     }

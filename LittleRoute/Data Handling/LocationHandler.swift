@@ -46,7 +46,7 @@ final class LocationHandler: NSObject, @preconcurrency CLLocationManagerDelegate
             currentLocation = nil
             return
         }
-        // Dwell requires fresh samples even when the listener sits down.
+        // Confirming a context needs regular updates, even when the user is still.
         sampleInterval = lowEnergy ? 8 : 5
         let filter: CLLocationDistance = settled ? (lowEnergy ? 25 : 15) : kCLDistanceFilterNone
         if manager.distanceFilter != filter { manager.distanceFilter = filter }

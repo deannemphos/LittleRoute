@@ -30,13 +30,12 @@ final class ContextDetector {
     nonisolated static let varietyDefaultsKey = "contextVarietyEnabled"
     nonisolated static let persistedStateVersion = 2
     nonisolated static let customPlacesDefaultsKey = "customPlaces"
-    // Weather and travel are modifiers, All is a tag, and the zone geometry
-    // reserves "traveling" for unclaimed ground: none of them can be a place.
+    // Weather, All and Traveling cannot be places.
     nonisolated static let customPlaceContexts: [MusicContext] = MusicContext.allCases.filter {
         !Set<MusicContext>([.all, .rainy, .snowy, .traveling, .driving]).contains($0)
     }
     nonisolated static let disabledContextsDefaultsKey = "disabledContexts"
-    // Traveling is what remains when nothing else claims the ground, so it stays on.
+    // Traveling is the fallback, so it cannot be turned off.
     nonisolated static let disableableContexts: [MusicContext] = MusicContext.allCases.filter {
         customPlaceContexts.contains($0) || $0 == .rainy || $0 == .snowy
     }
@@ -149,7 +148,7 @@ final class ContextDetector {
         self.weatherProvider = weatherProvider
         transition = ContextTransitionState(dwell: dwellDuration, residence: minimumResidenceDuration,
                                             maximumGap: maximumEvidenceGap, minimumSamples: minimumEvidenceSamples)
-        // Unlike the detector state above, these never expire with age.
+        // Custom places never expire.
         if let data = store.data(forKey: Self.customPlacesDefaultsKey),
            let places = try? JSONDecoder().decode([CustomPlace].self, from: data) {
             customPlaces = places
@@ -206,10 +205,7 @@ final class ContextDetector {
     }
 
     private func redrawZones() {
-        // Redraws the zones now; a switch still needs the usual stable evidence.
-        // Only the last successful search's coverage is known, and only while
-        // it is fresh. Failing searches publish custom places alone, which can
-        // be redrawn at any time; otherwise the next search picks the change up.
+        // Redraw now if the last search is still recent. Otherwise the next search includes the change.
         guard running else { return }
         if let location = lastSearchLocation, let searchedAt = lastSearchSucceeded,
            now().timeIntervalSince(searchedAt) < cacheLifetime {
@@ -289,7 +285,7 @@ final class ContextDetector {
         persistState()
     }
 
-    /// Refresh data, not playback. All search starts share the same rate limit.
+    /// Refreshes places without changing playback. Shares the search rate limit.
     func refreshNow() {
         guard running, !isSearching, !pendingRefresh else { return }
         pendingRefresh = true
@@ -366,8 +362,7 @@ final class ContextDetector {
                 self.nextSearchAttempt = self.now().addingTimeInterval(min(120, 10 * pow(2, Double(min(self.searchFailures - 1, 4)))))
                 self.searchError = "Nearby zones could not be refreshed. Keeping available music and retrying."
                 Log.context.error("Nearby zone search failed; retaining the previous snapshot")
-                // Custom places are stored on the device, so they need no search.
-                // Only stand in for a missing or expired snapshot, never a fresh one.
+                // Custom places need no search, so show them when there is no recent snapshot.
                 let current = self.lastValidLocation ?? location
                 let usable = self.snapshot.map {
                     self.now().timeIntervalSince($0.generatedAt) < self.cacheLifetime && $0.covers(current)
@@ -380,7 +375,7 @@ final class ContextDetector {
         }
     }
 
-    // A settled listener may not cross the distance filter before coverage expires.
+    // Refreshes the zones even if the user stays still.
     private func scheduleExpiry() {
         expiryTask?.cancel()
         let lifetime = cacheLifetime
@@ -397,8 +392,7 @@ final class ContextDetector {
         }
         guard let projection else { return }
         let center = projection.point(latitude: location.coordinate.latitude, longitude: location.coordinate.longitude)
-        // The circular search includes the square core's corners plus every
-        // profile's maximum influence radius. Unsearched ground stays unknown.
+        // Only draw the area where every place in reach was searched.
         let radius = min(coreRadius, max(0, (searchRadius - ContextClassifier.searchRadius) / sqrt(2)) - 10)
         guard radius > 0 else {
             searchError = "The search area is too small to establish reliable zone boundaries."
@@ -429,15 +423,14 @@ final class ContextDetector {
             let site = CLLocation(latitude: zone.coordinate.latitude, longitude: zone.coordinate.longitude)
             return (zone, location.distance(from: site))
         }
-        // The geometry has a fixed site budget. Custom places always fit; the
-        // nearest POIs fill whatever is left so the result is deterministic.
+        // The number of places is limited. Custom places come first, then the nearest others.
         let ranked = covered.sorted { a, b in
             if a.zone.isCustom != b.zone.isCustom { return a.zone.isCustom }
             return a.distance != b.distance ? a.distance < b.distance : a.zone.id < b.zone.id
         }
         let nearby = ranked.prefix(ContextZoneGeometry.maximumSites).map(\.zone).sorted { $0.id < $1.id }
         let sites = nearby.compactMap { zone -> ContextZoneGeometry.Site? in
-            // A POI zone's radius is its profile's reach, already scaled by density.
+            // Already scaled by density.
             guard let specificity = zone.isCustom ? ContextClassifier.customSpecificity
                     : ContextClassifier.profile(for: zone.context)?.specificity else { return nil }
             return .init(id: zone.id,
@@ -476,7 +469,7 @@ final class ContextDetector {
                 let previous = self.lastValidLocation.flatMap { location in
                     self.snapshot.flatMap { $0.geometry.context(at: $0.point(for: location)) }
                 }
-                // The snapshot is only as fresh as the search behind it.
+                // Dated from the search, not from now.
                 let snapshot = ContextZoneSnapshot(geometry: geometry, projection: projection, generatedAt: searchedAt,
                                                    knownOnly: customOnly, iconSpots: iconSpots)
                 self.snapshot = snapshot
@@ -484,7 +477,7 @@ final class ContextDetector {
                 self.publishedBounds = bounds
                 if let current = self.lastValidLocation, self.isUsable(current) {
                     if self.publishedSources != sources || previous != geometry.context(at: snapshot.point(for: current)) {
-                        // Travel evidence comes from speed, not the changing map.
+                        // Traveling depends on speed, not on the map.
                         if !self.highSpeed { self.transition.resetCandidate() }
                         self.lastProcessedFix = nil
                     }
@@ -492,7 +485,7 @@ final class ContextDetector {
                 }
                 self.publishedSources = sources
             } catch is CancellationError {
-                // Superseded geometry has no authority to publish.
+                // Newer geometry replaced this one.
             } catch {
                 guard let self, generation == self.geometryGeneration else { return }
                 self.searchError = error.localizedDescription

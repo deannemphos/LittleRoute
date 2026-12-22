@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// A context as a disc in its own ground, marked by its icon and never by its name.
+/// A context's icon on a colored disc.
 struct ContextBubble: View {
     let context: MusicContext
     let size: CGFloat

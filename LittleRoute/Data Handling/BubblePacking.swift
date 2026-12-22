@@ -1,10 +1,7 @@
 import CoreGraphics
 
-/// Every context as a circle, packed around a centre and sized by its songs.
-///
-/// Radius grows with the square root of the count, so area reads as songs. The biggest takes the
-/// middle and each next one tucks against the pack, nearest the centre. When the pack is too tall
-/// growth slows down; nothing drops below a 44pt target.
+/// Packs every context as a circle, largest in the middle, with area based on its song count.
+/// Circles shrink to fit the height but never below 44pt.
 enum BubblePacking {
     struct Bubble: Equatable {
         let context: MusicContext
@@ -15,8 +12,7 @@ enum BubblePacking {
     static let minimumRadius: CGFloat = 22
     static let maximumRadius: CGFloat = 64
     static let gap: CGFloat = 5
-    /// The first few bubbles tie in many directions around the middle one. Searching from these
-    /// settles each tie the way the design's sample does, and the same way every time.
+    /// Starting angles that break ties the same way every time.
     private static let firstSteps = [0, 13, 24, 34]
 
     static func pack(_ counts: [MusicContext: Int], in size: CGSize) -> [Bubble] {
