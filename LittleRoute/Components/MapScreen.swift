@@ -200,8 +200,20 @@ private struct ZonesMap: View {
     let onSelect: (ContextClassifier.Zone) -> Void
     @Environment(\.palette) private var palette
     @State private var position: MapCameraPosition = .userLocation(fallback: .automatic)
+    @State private var camera = CameraTicker()
 
     var body: some View {
+        MapReader { proxy in
+            map
+                .onMapCameraChange(frequency: .continuous) { _ in camera.tick += 1 }
+                .overlay {
+                    ZoneGrain(detector: detector, places: places, proxy: proxy, camera: camera)
+                        .ignoresSafeArea()
+                }
+        }
+    }
+
+    private var map: some View {
         Map(position: $position) {
             if let snapshot = detector.snapshot {
                 ForEach(snapshot.regions) { region in
@@ -225,6 +237,63 @@ private struct ZonesMap: View {
         .safeAreaPadding(.top, Size.hit + Space.l)
         .mapControls { MapUserLocationButton(); MapCompass(); MapScaleView() }
         .accessibilityLabel("Nearby music zones. The filled zone is where you are; a dashed edge is a zone you are entering.")
+    }
+}
+
+/// Only the grain reads this, so moving the camera never rebuilds the map's content.
+@MainActor @Observable
+private final class CameraTicker {
+    var tick = 0
+}
+
+/// MapKit fills polygons with flat colors only, so the dither is drawn above the map
+/// and follows its camera.
+private struct ZoneGrain: View {
+    let detector: ContextDetector
+    let places: ArraySlice<ContextClassifier.Zone>
+    let proxy: MapProxy
+    let camera: CameraTicker
+    @Environment(LocationHandler.self) private var location
+
+    var body: some View {
+        GeometryReader { geometry in
+            let origin = geometry.frame(in: .global).origin
+            let _ = camera.tick
+            if let snapshot = detector.snapshot {
+                let entering = detector.candidateContext == detector.confirmedContext ? nil : detector.candidateContext
+                let pins = places.map { (coordinate: $0.coordinate, radius: CGFloat(16)) }
+                    + (location.currentLocation.map { [(coordinate: $0.coordinate, radius: CGFloat(12))] } ?? [])
+                Canvas { canvas, _ in
+                    func place(_ coordinate: CLLocationCoordinate2D) -> CGPoint? {
+                        proxy.convert(coordinate, to: .global).map { CGPoint(x: $0.x - origin.x, y: $0.y - origin.y) }
+                    }
+                    guard let anchor = place(snapshot.projection.coordinate(.init(x: 0, y: 0))) else { return }
+                    let regions = Dictionary(uniqueKeysWithValues: snapshot.regions.map { ($0.id, $0.context) })
+                    var border = Path()
+                    for region in snapshot.geometry.regions {
+                        guard let context = regions[region.id] else { continue }
+                        var path = Path()
+                        for ring in [region.outline] + region.holes {
+                            path.addLines(ring.compactMap { place(snapshot.projection.coordinate($0)) })
+                            path.closeSubpath()
+                        }
+                        canvas.fill(path, with: .tiledImage(context.texture.image, origin: anchor),
+                                    style: FillStyle(eoFill: true))
+                        if context == entering { border.addPath(path) }
+                    }
+                    canvas.blendMode = .destinationOut
+                    canvas.stroke(border, with: .color(.black), lineWidth: 5)
+                    for pin in pins {
+                        guard let centre = place(pin.coordinate) else { continue }
+                        canvas.fill(Path(ellipseIn: CGRect(x: centre.x - pin.radius, y: centre.y - pin.radius,
+                                                           width: pin.radius * 2, height: pin.radius * 2)),
+                                    with: .color(.black))
+                    }
+                }
+            }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }
 

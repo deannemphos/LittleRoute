@@ -91,7 +91,8 @@ affect the music without moving geographic polygons; the status distinguishes
 the geographic area, music context, and modifier reason.
 
 The full map shows the zones, nearby places as a list, why this music is playing,
-and the context lock. Queue access and manual playback
+and the context lock. Every context has its own fine dither (`ZoneTexture.swift`) on
+both maps, so zones differ by more than color. Queue access and manual playback
 remain available when location is denied. Background adaptation requests its
 permission upgrade separately. Low-quality or unavailable evidence keeps the
 last confirmed music rather than guessing a new context.
@@ -160,6 +161,12 @@ stable-switching rules. They are stored as JSON in UserDefaults, not SwiftData.
 When nearby-place searches fail and there is no fresh snapshot, the zones are
 built from custom places alone: their ground still switches music, and the
 ground outside them is unknown (not Traveling), so the current music is kept.
+
+Active Contexts, under Automatic Playback in Settings, turns contexts off. A
+disabled context's places and custom places are dropped before the zones are
+built, so the next closest context takes that ground; disabled weather neither
+scores nor damps outdoor places. Song tags and custom places are kept. Traveling
+is the fallback and cannot be turned off.
 
 
 ## Development Resources
