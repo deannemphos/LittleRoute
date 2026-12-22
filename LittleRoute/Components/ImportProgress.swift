@@ -46,7 +46,7 @@ struct Tally: View {
             Text("/\(session.total)").type(style, weight: .light).foregroundStyle(palette.sub)
         }
         .accessibilityElement()
-        .accessibilityLabel("\(session.done) of \(session.total) added")
+        .accessibilityLabel("\(session.done) of \(session.total) processed")
     }
 }
 
