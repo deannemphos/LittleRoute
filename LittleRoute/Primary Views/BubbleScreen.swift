@@ -39,6 +39,10 @@ struct BubbleScreen: View {
                 }
                 .scrollIndicators(.hidden)
             }
+            Text(context.displayName.lowercased()).type(.display)
+                .lineLimit(1).minimumScaleFactor(0.5)
+                .padding(.horizontal, Space.margin)
+                .accessibilityHidden(true)
         }
         .screen(context.palette, swipesBack: false)
         .sensoryFeedback(.selection, trigger: marked)

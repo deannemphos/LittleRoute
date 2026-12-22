@@ -56,6 +56,7 @@ private struct LibraryContent: View {
     @State private var addingTo: Song?
     @State private var bubble: OpenBubble?
     @State private var playTap = 0
+    @State private var isScrolled = false
 
     init(path: Binding<[Route]>, sort: Binding<LibrarySort>) {
         _path = path
@@ -83,7 +84,7 @@ private struct LibraryContent: View {
                     list(imported: imported, shown: shown)
                     BubbleCluster(counts: counts(imported), drag: drag, onOpen: open)
                         .frame(maxWidth: 500)
-                        .frame(height: height * (typeSize.isAccessibilitySize ? 0.4 : 0.48))
+                        .frame(height: height * (typeSize.isAccessibilitySize ? 0.36 : 0.44))
                         .padding(.bottom, -proxy.safeAreaInsets.bottom)
                 }
             }
@@ -249,8 +250,15 @@ private struct LibraryContent: View {
             .padding(.vertical, Space.s)
         }
         .scrollIndicators(.hidden)
+        .onScrollGeometryChange(for: Bool.self) {
+            $0.contentOffset.y + $0.contentInsets.top > 1
+        } action: { _, scrolled in
+            withAnimation(.easeOut(duration: 0.2)) { isScrolled = scrolled }
+        }
         .mask {
             VStack(spacing: 0) {
+                LinearGradient(colors: [.black.opacity(isScrolled ? 0 : 1), .black], startPoint: .top, endPoint: .bottom)
+                    .frame(height: 24)
                 Color.black
                 LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: 36)
             }
