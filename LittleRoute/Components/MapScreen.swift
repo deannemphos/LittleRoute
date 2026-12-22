@@ -133,7 +133,8 @@ private struct MapStatus: View {
                     .disabled(!detector.canSwitchNow)
                     .padding(.top, Space.s)
             }
-            if adaptationEnabled, location.locationMessage != nil {
+            if location.locationMessage != nil,
+               adaptationEnabled || location.authorizationStatus == .denied || location.authorizationStatus == .restricted {
                 TextButton(title: "Open location settings") {
                     if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
                 }
