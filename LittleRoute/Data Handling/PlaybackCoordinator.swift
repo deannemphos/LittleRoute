@@ -4,6 +4,15 @@ import SwiftData
 import Observation
 import os
 
+enum DebugMode {
+    static let enabledKey = "debugMode"
+    static let contextKey = "debugContext"
+
+    static func forcedContext(enabled: Bool, key: String) -> MusicContext? {
+        enabled ? MusicContext(storageKey: key) : nil
+    }
+}
+
 struct AdaptationPolicy: Equatable {
     enum Mode { case off, foreground, backgroundCapable }
 
@@ -18,9 +27,10 @@ struct AdaptationPolicy: Equatable {
     var hasMusic = true
     var dwell: TimeInterval = 30
     var transition: MusicTransition = .fade
+    var forced: MusicContext?
 
     func mode(playing: Bool) -> Mode {
-        guard enabled, hasMusic, !locked, precise, playing || !idle,
+        guard enabled, hasMusic, !locked, forced == nil, precise, playing || !idle,
               authorization == .authorizedWhenInUse || authorization == .authorizedAlways else { return .off }
         if backgroundEnabled, authorization == .authorizedAlways, playing { return .backgroundCapable }
         return inBackground ? .off : .foreground
@@ -55,12 +65,17 @@ final class PlaybackCoordinator {
     }
 
     func update(_ policy: AdaptationPolicy) {
+        let previouslyForced = self.policy.forced
         self.policy = policy
         guard !storeHealth.isDegraded else { return }
         detector.setDwell(policy.dwell)
         if !policy.enabled || policy.locked { needsConfirmedQueue = true }
         if started {
             reconcile()
+            if policy.forced != previouslyForced {
+                apply(policy.forced ?? detector.confirmedContext)
+                needsConfirmedQueue = policy.forced != nil
+            }
             return
         }
         observeChanges()
@@ -68,7 +83,7 @@ final class PlaybackCoordinator {
         do {
             var songs = try modelContext.fetch(FetchDescriptor<Song>())
             if songs.isEmpty { songs = audio.loadSongsFromBundle(modelContext: modelContext) }
-            audio.reloadQueue(newContext: detector.confirmedContext, shuffle: audio.isShuffled, songs: songs)
+            audio.reloadQueue(newContext: policy.forced ?? detector.confirmedContext, shuffle: audio.isShuffled, songs: songs)
         } catch {
             audio.reportPlaybackError("Your music library could not be read. Please reopen LittleRoute to retry.")
             Log.library.error("Playback bootstrap could not read the library")

@@ -131,4 +131,36 @@ struct PlaybackCoordinatorTests {
         #expect(provider.onLocationUpdate == nil)
         #expect(audio.songQueue.contains { $0.songName == "new-park" })
     }
+
+    @Test func debugContextOverridesDetectionUntilCleared() throws {
+        let schema = Schema(versionedSchema: SongSchemaV5.self)
+        let container = try ModelContainer(for: schema,
+            configurations: [ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)])
+        container.mainContext.insert(Song(title: "Sand", songName: "sand", artist: "Test",
+                                          locations: ["beach"], populationMin: 0, populationMax: 1))
+        container.mainContext.insert(Song(title: "Grass", songName: "grass", artist: "Test",
+                                          locations: ["park"], populationMin: 0, populationMax: 1))
+        try container.mainContext.save()
+        let audio = AudioPlayerManager(managesSystemAudio: false)
+        let provider = Provider()
+        let detector = ContextDetector(poiProvider: provider, initialContext: .park, store: Store(), weatherProvider: nil)
+        let coordinator = PlaybackCoordinator(detector: detector, audio: audio,
+                                              modelContext: container.mainContext, storeHealth: .onDisk)
+        var policy = AdaptationPolicy(enabled: true, authorization: .authorizedWhenInUse, precise: true)
+        policy.forced = .beach
+        coordinator.update(policy)
+        #expect(audio.currentContext == .beach)
+        #expect(provider.onLocationUpdate == nil)
+        policy.forced = .park
+        coordinator.update(policy)
+        #expect(audio.currentContext == .park)
+        policy.forced = .beach
+        coordinator.update(policy)
+        #expect(audio.songQueue.map(\.title) == ["Sand"])
+        policy.forced = nil
+        coordinator.update(policy)
+        #expect(audio.currentContext == .park)
+        #expect(provider.onLocationUpdate != nil)
+        detector.stop()
+    }
 }

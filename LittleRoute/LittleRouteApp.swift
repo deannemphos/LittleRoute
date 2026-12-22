@@ -57,6 +57,8 @@ struct LittleRouteApp: App {
     @AppStorage(Surface.glassKey) private var liquidGlass = false
     @AppStorage("zoneDwell") private var dwell = 30.0
     @AppStorage("musicTransition") private var transition = MusicTransition.fade
+    @AppStorage(DebugMode.enabledKey) private var debugMode = false
+    @AppStorage(DebugMode.contextKey) private var debugContext = ""
     @State private var lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
     @State private var idle = false
 
@@ -204,7 +206,8 @@ struct LittleRouteApp: App {
                          authorization: locationHandler.authorizationStatus,
                          precise: !locationHandler.hasReducedAccuracy, lowEnergy: lowEnergy || lowPower,
                          idle: idle, hasMusic: AudioPlayerManager.shared.hasLibrarySongs,
-                         dwell: dwell, transition: transition)
+                         dwell: dwell, transition: transition,
+                         forced: DebugMode.forcedContext(enabled: debugMode, key: debugContext))
     }
 
     var body: some Scene {

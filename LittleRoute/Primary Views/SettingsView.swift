@@ -28,6 +28,8 @@ private struct PlaybackSettingsView: View {
     @AppStorage("zoneDwell") private var dwell = 30.0
     @AppStorage("musicTransition") private var transition = MusicTransition.fade
     @AppStorage("contextLocked") private var contextLocked = false
+    @AppStorage(DebugMode.enabledKey) private var debugMode = false
+    @AppStorage(DebugMode.contextKey) private var debugContext = ""
     @State private var lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
     private let graph = AudioGraph.shared
     private let player = AudioPlayerManager.shared
@@ -78,6 +80,8 @@ private struct PlaybackSettingsView: View {
                 .paperRows()
                 StorageSection()
                     .paperRows()
+                debug
+                    .paperRows()
             }
             .paperForm()
             .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange)) { _ in
@@ -126,6 +130,22 @@ private struct PlaybackSettingsView: View {
             } else {
                 Text("Lock keeps the current music context as you move. Variety favors contexts you hear less often. Adaptation needs Precise Location. To adapt while music plays in the background, allow Always access.")
             }
+        }
+    }
+
+    private var debug: some View {
+        Section {
+            Toggle("Debug Mode", isOn: $debugMode)
+            if debugMode {
+                Picker("Context", selection: $debugContext) {
+                    Text("Automatic").tag("")
+                    ForEach(MusicContext.allCases, id: \.self) { Text($0.displayName).tag($0.storageKey) }
+                }
+            }
+        } header: {
+            Text("Testing").font(TypeStyle.label.font)
+        } footer: {
+            Text("Choose a context to switch to it by hand. Location stays paused until you choose Automatic or turn Debug Mode off.")
         }
     }
 

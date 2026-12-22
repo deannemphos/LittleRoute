@@ -11,13 +11,16 @@ struct MapScreen: View {
     @Environment(\.modelStoreHealth) private var storeHealth
     @AppStorage("adaptationEnabled") private var adaptationEnabled = false
     @AppStorage("contextLocked") private var contextLocked = false
+    @AppStorage(DebugMode.enabledKey) private var debugMode = false
+    @AppStorage(DebugMode.contextKey) private var debugContext = ""
     @State private var preview: SongPreview.Subject?
 
     private var detecting: Bool {
         PlaybackCoordinator.isTesting || (audio.hasLibrarySongs && !storeHealth.isDegraded &&
             AdaptationPolicy(enabled: adaptationEnabled, locked: contextLocked,
                              authorization: location.authorizationStatus,
-                             precise: !location.hasReducedAccuracy).mode(playing: false) != .off)
+                             precise: !location.hasReducedAccuracy,
+                             forced: DebugMode.forcedContext(enabled: debugMode, key: debugContext)).mode(playing: false) != .off)
     }
 
     var body: some View {
@@ -116,6 +119,8 @@ private struct MapStatus: View {
     let detecting: Bool
     @AppStorage("adaptationEnabled") private var adaptationEnabled = false
     @AppStorage("contextLocked") private var contextLocked = false
+    @AppStorage(DebugMode.enabledKey) private var debugMode = false
+    @AppStorage(DebugMode.contextKey) private var debugContext = ""
     @Environment(\.openURL) private var openURL
 
     var body: some View {
@@ -146,6 +151,9 @@ private struct MapStatus: View {
 
     private var status: String {
         if detecting { return detector.status }
+        if DebugMode.forcedContext(enabled: debugMode, key: debugContext) != nil {
+            return "Debug mode. Context chosen in Settings."
+        }
         if contextLocked && adaptationEnabled { return "Locked. The music stays as you move." }
         return location.locationMessage ?? "Location is off."
     }
