@@ -38,7 +38,7 @@ struct ContextZoneSnapshot {
     let regions: [MapRegion]
     let iconSpots: [String: [ContextZoneGeometry.Point]]
 
-    // knownOnly leaves unclaimed ground undrawn: without a search it is unknown, not Traveling.
+    // `knownOnly` leaves unsearched ground undrawn instead of showing it as Traveling.
     init(geometry: ContextZoneGeometry, projection: ZoneProjection, generatedAt: Date, knownOnly: Bool = false,
          iconSpots: [String: [ContextZoneGeometry.Point]] = [:]) {
         self.geometry = geometry

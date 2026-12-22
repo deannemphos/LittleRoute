@@ -1,10 +1,3 @@
-//
-//  LittleRouteUITestsLaunchTests.swift
-//  LittleRouteUITests
-//
-//  Created by Dean Nemphos on 12/4/24.
-//
-
 import XCTest
 
 final class LittleRouteUITestsLaunchTests: XCTestCase {
@@ -22,9 +15,6 @@ final class LittleRouteUITestsLaunchTests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["--ui-testing"]
         app.launch()
-
-        // Insert steps here to perform after app launch but before taking a screenshot,
-        // such as logging into a test account or navigating somewhere in the app
 
         let attachment = XCTAttachment(screenshot: app.screenshot())
         attachment.name = "Launch Screen"

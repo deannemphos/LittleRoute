@@ -1,9 +1,7 @@
 import Foundation
 
-/// A bounded, piecewise-linear approximation of the geographic score field.
-/// Map drawing and containment both use this partition, never separate classifiers.
-/// With the default 10 m mesh, allow a 20 m ambiguity band around continuous
-/// score-field boundaries; sub-mesh islands may not be represented.
+/// Divides the map into zones, used for both drawing and detection.
+/// Boundaries are accurate to about 20 m with the default 10 m mesh.
 struct ContextZoneGeometry: Sendable {
     struct Point: Hashable, Sendable {
         let x: Double
@@ -102,7 +100,7 @@ struct ContextZoneGeometry: Sendable {
         }
         let columns = Int(width)
         let rows = Int(height)
-        // A repeated POI is not additional evidence.
+        // Count each place once.
         let unique = Dictionary(sites.map { ($0.id, $0) }, uniquingKeysWith: { first, second in
             let a = "\(first.context)|\(first.point.x)|\(first.point.y)|\(first.radius)|\(first.specificity)"
             let b = "\(second.context)|\(second.point.x)|\(second.point.y)|\(second.radius)|\(second.specificity)"
@@ -137,7 +135,7 @@ struct ContextZoneGeometry: Sendable {
         }
         func append(_ polygon: [Vertex], context: String) {
             let points = polygon.map { Key($0.point) }
-            // Even a tiny clipped face supplies the reverse of a neighboring edge.
+            // Keep even tiny faces, or neighboring edges will not match.
             guard points.count >= 3, abs(area(points.map(\.point))) > 0 else { return }
             for index in points.indices {
                 let edge = Edge(a: points[index], b: points[(index + 1) % points.count])
@@ -242,8 +240,7 @@ struct ContextZoneGeometry: Sendable {
         let scores: [Double]
     }
 
-    // Shared intersections are quantized far below location precision, so both
-    // sides of a boundary use the same vertex despite floating-point ordering.
+    // Rounded so both sides of a boundary share the same vertex.
     private struct Key: Hashable, Comparable {
         let x: Int64
         let y: Int64

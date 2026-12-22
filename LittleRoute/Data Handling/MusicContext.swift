@@ -1,32 +1,7 @@
-//
-//  MusicContext.swift
-//  LittleRoute
-//
-//  The places the music reacts to. This lives on its own rather than nested
-//  inside AudioPlayerManager because it describes a *location*, not playback —
-//  the classifier, the detector, the map and the library all need to name one,
-//  and none of them should have to reach through the audio player to do it.
-//
-
 import SwiftUI
 
-// all contexts the music will account for
-//
-// @NOTE: the raw value here is the *storage key* and nothing else — the string
-// written into Song.locations and into ContextDetector's saved state. It is
-// frozen. Renaming one orphans every tag the user has already made, and putting
-// that right costs a schema version and a custom migration stage; SongSchemaV4
-// is what it looked like the one time it was done, and that stage's map is a
-// literal precisely so a later rename can't retroactively break it.
-//
-// The words a user actually reads are displayName, below. Those are free to
-// change whenever somebody prefers "Gym" to "Gyms" — that split is the whole
-// point. Adding a case is safe; editing a raw value is not.
-//
-// Each raw value is written out even though Swift would synthesize the same
-// string from the case name. Left to synthesis, renaming `gym` to `fitness`
-// would silently move the key too, which is the one edit this whole
-// arrangement exists to make impossible to do by accident.
+// Every context a song can be tagged with.
+// Raw values are saved to disk, so never change them. Change displayName instead.
 enum MusicContext: String, CaseIterable, Sendable {
     case all = "all"
     case gym = "gym"
@@ -42,27 +17,19 @@ enum MusicContext: String, CaseIterable, Sendable {
     case city = "city"
     case town = "town"
     case water = "water"
-    case rainy = "rainy"       // weather — scores against nearby POIs rather than trumping them
-    case snowy = "snowy"       // weather — scores against nearby POIs rather than trumping them
-    case traveling = "traveling" // fallback when no recognizable POI is nearby, or speed > 35mph
+    case rainy = "rainy" // weather
+    case snowy = "snowy" // weather
+    case traveling = "traveling" // no known place nearby, or moving faster than 35 mph
     case nightlife = "nightlife"
 }
 
 // MARK: Storage
-//
-// rawValue under a name that says which of its two former jobs it still has.
-// The alias is not ceremony: every call site now reads as either a storage site
-// or a display site, and the ones that persist a context are exactly the ones
-// that must never drift with the UI. It also leaves one place to change if the
-// key ever has to stop being the raw value.
 extension MusicContext {
 
-    // What goes on disk. Frozen — see the @NOTE above.
+    // The value saved to disk.
     var storageKey: String { rawValue }
 
-    // Reading a stored tag back. nil means the string on disk names no context
-    // we know about, which callers should treat as "leave it alone" rather than
-    // "delete it" — an unrecognised tag is inert, and a dropped one is gone.
+    // nil for an unknown key. Callers should keep unknown tags rather than delete them.
     init?(storageKey: String) {
         self.init(rawValue: storageKey)
     }
@@ -71,12 +38,7 @@ extension MusicContext {
 // MARK: Presentation
 extension MusicContext {
 
-    // What the user reads on the context chips and hears from VoiceOver. Safe to reword at any time — nothing persists it.
-    //
-    // Deliberately no `default:` branch. An exhaustive switch means adding a
-    // case fails to compile until it has been given a label, which is the one
-    // reminder that arrives on its own; a default would quietly hand the new
-    // case somebody else's name.
+    // The name shown to the user. Safe to change.
     var displayName: String {
         switch self {
         case .all: return "All"

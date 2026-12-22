@@ -68,8 +68,7 @@ class AudioPlayerManager: NSObject, AVAudioPlayerDelegate {
 
     static let shared = AudioPlayerManager(positionStore: .standard)
 
-    // The factory accepts real AVAudioPlayers so tests can use generated audio,
-    // including players that reject prepare/play, without registering system controls.
+    // Tests can supply their own players.
     init(playerFactory: ((Song) throws -> AVAudioPlayer)? = nil,
          musicDirectory: URL = AudioPlayerManager.importedMusicDirectory,
          managesSystemAudio: Bool = true,
@@ -326,7 +325,7 @@ class AudioPlayerManager: NSObject, AVAudioPlayerDelegate {
     }
 
     private func setQueue(_ songs: [Song], shuffle: Bool) {
-        // SwiftData fetches have no implicit order. Explicit in-memory queues do.
+        // SwiftData results are unordered.
         if songs.first?.modelContext != nil && !isKeepingPreviousQueue {
             orderedQueue = songs.sorted {
                 let comparison = $0.title.localizedStandardCompare($1.title)
@@ -397,8 +396,7 @@ class AudioPlayerManager: NSObject, AVAudioPlayerDelegate {
         if loadSong(at: 0), autoplay { playLoadedSong() }
     }
 
-    // One fade-out/fade-in, never two audible players. No delayed closure owns a
-    // library snapshot: every reload invalidates this generation and resolves afresh.
+    // Fades out, then in, so two songs never overlap. Reloading the queue cancels a pending switch.
     public func switchContext(to newContext: MusicContext, songs: [Song],
                               fadeDuration: TimeInterval = 1.5, finishCurrent: Bool = false) {
         let wasPlaying = !isPaused
@@ -808,7 +806,7 @@ class AudioPlayerManager: NSObject, AVAudioPlayerDelegate {
         return url
     }
 
-    // Compatibility only: callers with a Song should use the source-aware overload.
+    // Prefer the overload that takes a Song.
     nonisolated static func url(forSongFile songName: String) -> URL? {
         if let bundled = bundledURL(named: songName) { return bundled }
         guard let imported = importedURL(named: songName, in: importedMusicDirectory),
@@ -1033,8 +1031,7 @@ class AudioPlayerManager: NSObject, AVAudioPlayerDelegate {
                 let wasPlaying = !isPaused
                 cancelTransition()
                 resolveQueue(context: currentContext, shuffle: isShuffled, songs: songs)
-                // Replacing the loaded file needs a new player, not a jump to
-                // the first song in a freshly fetched (possibly shuffled) queue.
+                // The current song's file was replaced, so it needs a new player.
                 settleQueue(keepCurrentSong: true, autoplay: wasPlaying,
                             reloadCurrentSong: reloadCurrentSong)
             }
@@ -1051,8 +1048,7 @@ class AudioPlayerManager: NSObject, AVAudioPlayerDelegate {
         let song = Song(title: title, songName: name, artist: artist,
                         locations: [MusicContext.all.storageKey], populationMin: 0,
                         populationMax: 10_000_000, isImported: true)
-        // Song's legacy initializer strips every ".mp3"; only the final extension
-        // belongs to the importer, so restore the exact basename here.
+        // Song's initializer removes every ".mp3", so restore the exact name.
         song.songName = name
         return song
     }
@@ -1189,7 +1185,7 @@ class AudioPlayerManager: NSObject, AVAudioPlayerDelegate {
             var notes: [String] = []
             if let recovery { Self.removeFile(recovery, notes: &notes) }
             importReport = ([restoresBundle ? "Imported copy removed; the bundled song and its tags were kept." : "Song deleted. Import the original file to add it again."] + notes).joined(separator: "\n")
-            // Use this successful transaction's complete library, never the UI's search.
+            // Use the whole library, not the current search results.
             reloadQueue(newContext: currentContext, shuffle: isShuffled,
                         songs: restoresBundle ? songs : songs.filter { $0 !== stored })
             return true

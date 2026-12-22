@@ -5,17 +5,15 @@ enum ZoneDensity {
     /// A place is crowded at a distance once this many others lie within it.
     static let neighborCount = 4
 
-    /// Widest first. Fixed steps keep boundaries still when a repeated search
-    /// returns a slightly different set of places.
+    /// Widest first. Fixed steps keep zones steady when search results vary slightly.
     static let steps: [(clearance: Double, scale: Double)] = [(450, 3), (300, 2), (225, 1.5)]
 
-    /// Reach never outgrows the widest profile, which the POI search is sized for.
+    /// Capped at the widest profile, which sets the search radius.
     static func reach(of base: CLLocationDistance, scale: Double) -> CLLocationDistance {
         max(base, min(base * scale, ContextClassifier.searchRadius))
     }
 
-    /// `searchedMargin` is how far around the place the search is known to have
-    /// looked. Ground beyond it is unknown, so it never counts as empty.
+    /// `searchedMargin` is how far around the place was searched. Beyond it, other places may exist.
     static func scale(at index: Int, among points: [ContextZoneGeometry.Point], searchedMargin: Double) -> Double {
         let place = points[index]
         var counts = Array(repeating: 0, count: steps.count)
