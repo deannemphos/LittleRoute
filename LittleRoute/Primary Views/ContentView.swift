@@ -100,7 +100,6 @@ struct ContentView: View {
                         .frame(maxWidth: .infinity)
                         .accessibilityIdentifier("openQueue")
                 }
-                .padding(.top, Space.s)
             }
         }
     }

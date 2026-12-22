@@ -18,6 +18,7 @@ enum Radius {
 
 enum Size {
     static let hit: CGFloat = 44
+    static let scrubber: CGFloat = 32
     static let character: CGFloat = 48
     static let map: CGFloat = 190
     static let record: CGFloat = 228

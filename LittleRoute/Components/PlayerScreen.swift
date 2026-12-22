@@ -14,29 +14,27 @@ struct PlayerScreen<Disc: View, Deck: View>: View {
 
     var body: some View {
         let palette = context.palette
-        GeometryReader { proxy in
-            VStack(spacing: 0) {
-                ZStack(alignment: .top) {
-                    disc.padding(.top, Space.xs)
-                    HStack(alignment: .top) {
-                        Character(pose: pose)
-                        Spacer()
-                        if let onSettings {
-                            IconButton(icon: .settings, label: "Settings", action: onSettings)
-                                .padding(.trailing, -Space.gutter)
-                                .accessibilityIdentifier("openSettings")
-                        }
+        VStack(spacing: 0) {
+            ZStack(alignment: .top) {
+                disc.padding(.top, Space.xs)
+                HStack(alignment: .top) {
+                    Character(pose: pose)
+                    Spacer()
+                    if let onSettings {
+                        IconButton(icon: .settings, label: "Settings", action: onSettings)
+                            .padding(.trailing, -Space.gutter)
+                            .accessibilityIdentifier("openSettings")
                     }
                 }
-                Spacer(minLength: Space.s).layoutPriority(-1)
-                deck(typeSize.isAccessibilitySize ? 76 : nil).layoutPriority(1)
             }
-            .padding(.horizontal, Space.margin)
-            .padding(.bottom, proxy.safeAreaInsets.bottom > 0 ? 30 : Space.margin)
-            .frame(maxWidth: Size.content)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .ignoresSafeArea(edges: .bottom)
+            Spacer(minLength: Space.s).layoutPriority(-1)
+            deck(typeSize.isAccessibilitySize ? 76 : nil).layoutPriority(1)
         }
+        .padding(.horizontal, Space.margin)
+        .padding(.bottom, Space.margin)
+        .frame(maxWidth: Size.content)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .ignoresSafeArea(edges: .bottom)
         .background {
             ZStack {
                 palette.ground
@@ -59,7 +57,7 @@ struct NoteDeck<Note: View, Square: View>: View {
     @ViewBuilder let note: Note
     @ViewBuilder let square: Square
 
-    private static var noteHeight: CGFloat { 3 * Size.hit + 2 * Space.s }
+    private static var noteHeight: CGFloat { 2 * Size.hit + Size.scrubber }
 
     var body: some View {
         VStack(spacing: Space.s) {
@@ -68,7 +66,7 @@ struct NoteDeck<Note: View, Square: View>: View {
                 .frame(maxWidth: .infinity, minHeight: Self.noteHeight, idealHeight: Self.noteHeight, alignment: .top)
                 .fixedSize(horizontal: false, vertical: true)
             SquareRow(height: height) { square.squareSpan(3) }
-            Color.clear.frame(height: Size.hit).padding(.top, Space.s)
+            Color.clear.frame(height: Size.hit)
         }
     }
 }
