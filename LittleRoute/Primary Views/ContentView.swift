@@ -11,6 +11,9 @@ struct ContentView: View {
     @State private var path: [Route] = []
     @State private var showMap = false
     @State private var showSettings = false
+    @State private var loading = !PlaybackCoordinator.isTesting ||
+        ProcessInfo.processInfo.arguments.contains("--loading-screen")
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var covered: Bool { !path.isEmpty || showMap || showSettings }
 
@@ -35,6 +38,22 @@ struct ContentView: View {
             }
             .sheet(isPresented: $showSettings) { SettingsView(contextDetector: detector, locationHandler: location) }
             .fullScreenCover(isPresented: $showMap) { MapScreen(detector: detector, audio: audio) }
+            .overlay { loadingScreen }
+    }
+
+    /// Closes like a bubble in the library, shrinking away to show the first screen.
+    private var loadingScreen: some View {
+        GeometryReader { proxy in
+            if loading {
+                LoadingScreen()
+                    .transition(reduceMotion ? .identity : .bubble(
+                        from: CGPoint(x: proxy.size.width / 2, y: proxy.size.height / 2), radius: 0))
+                    .task {
+                        do { try await Task.sleep(for: .seconds(LoadingScreen.duration)) } catch { return }
+                        withAnimation(reduceMotion ? nil : Motion.bubble) { loading = false }
+                    }
+            }
+        }
     }
 
     /// The first import ends on its results. Later ones wait in the library's bar.

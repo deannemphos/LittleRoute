@@ -44,6 +44,15 @@ final class LittleRouteUITests: XCTestCase {
     }
 
     @MainActor
+    func testLoadingScreenGivesWayToThePlayer() {
+        let app = launch("--sample-library", "--loading-screen")
+        let library = app.buttons["openLibrary"]
+        XCTAssertTrue(library.waitForExistence(timeout: 10))
+        XCTAssertTrue(library.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertTrue(app.descendants(matching: .any)["loadingScreen"].waitForNonExistence(timeout: 5))
+    }
+
+    @MainActor
     func testFirstLaunchHasOneThingToPress() {
         let app = launch("-adaptationEnabled", "NO")
         let add = app.buttons["firstImport"]
