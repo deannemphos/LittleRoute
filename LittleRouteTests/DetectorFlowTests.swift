@@ -288,6 +288,45 @@ final class DetectorFlowTests {
         detector.stop()
     }
 
+    private func place(_ category: MKPointOfInterestCategory, metersEast: Double, metersNorth: Double = 0) -> MKMapItem {
+        let item = MKMapItem(placemark: MKPlacemark(coordinate:
+            .init(latitude: metersNorth / 111_195, longitude: metersEast / 111_195)))
+        item.name = "Fixture \(category.rawValue) \(metersEast) \(metersNorth)"
+        item.pointOfInterestCategory = category
+        return item
+    }
+
+    @Test func isolatedRestaurantReachesFartherThanACrowdedOne() async {
+        func context(neighbors: [MKMapItem]) async -> (MusicContext?, Double?) {
+            let detector = detector()
+            deliver(0)
+            detector.start()
+            provider.requests.last?(.success([place(.restaurant, metersEast: 150)] + neighbors))
+            await detector.waitForPendingGeometry()
+            defer { detector.stop() }
+            return (detector.geographicContext, detector.zones.first { $0.context == .restaurant }?.radius)
+        }
+        let rural = await context(neighbors: [])
+        #expect(rural.0 == .restaurant)
+        #expect(rural.1 == 210)
+
+        let town = await context(neighbors: (1...4).map { place(.store, metersEast: 150 + Double($0) * 40) })
+        #expect(town.0 == .traveling)
+        #expect(town.1 == 70)
+    }
+
+    @Test func customPlacesKeepTheirChosenRadius() async throws {
+        let detector = detector()
+        detector.addCustomPlace(try #require(CustomPlace(name: "Farm", latitude: 0, longitude: 0,
+                                                         contextKey: "home", radius: 100)))
+        deliver(0)
+        detector.start()
+        provider.requests[0](.success([]))
+        await detector.waitForPendingGeometry()
+        #expect(detector.zones.map(\.radius) == [100])
+        detector.stop()
+    }
+
     @Test func longLocationGapDoesNotCountAsDwell() async {
         let detector = detector()
         deliver(0)
