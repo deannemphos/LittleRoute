@@ -35,7 +35,7 @@ final class ContextDetector {
     nonisolated static let customPlaceContexts: [MusicContext] = MusicContext.allCases.filter {
         !Set<MusicContext>([.all, .rainy, .snowy, .traveling, .driving]).contains($0)
     }
-    private let coreRadius: Double = 300
+    private let coreRadius: Double = 370
     private let cacheLifetime: TimeInterval = 600
 
     private(set) var confirmedContext: MusicContext
@@ -117,7 +117,7 @@ final class ContextDetector {
          minimumSearchInterval: TimeInterval = 10,
          minimumSearchDisplacement: CLLocationDistance = 250,
          dwellDuration: TimeInterval = 30,
-         searchRadius: CLLocationDistance = ContextClassifier.searchRadius + 450,
+         searchRadius: CLLocationDistance = ContextClassifier.searchRadius + 540,
          debtAccumulationDuration: TimeInterval? = nil,
          switchBufferDuration: TimeInterval = 180,
          maximumRestoreAge: TimeInterval = ContextDetector.defaultMaximumRestoreAge,
