@@ -126,7 +126,7 @@ private struct MapStatus: View {
     var body: some View {
         let context = audio.currentContext
         VStack(alignment: .leading, spacing: Space.xs) {
-            Text(audio.isLibraryQueue ? "Library" : context.displayName).type(.heading)
+            Text(audio.isLibraryQueue ? audio.playlists.active?.name ?? "Library" : context.displayName).type(.heading)
                 .accessibilityAddTraits(.isHeader)
             Text(status).type(.body).accessibilityIdentifier("contextStatus")
             if let music = queueNote(for: context) { Text(music).type(.body) }
@@ -329,6 +329,7 @@ struct SongPreview: View {
     }
 
     var body: some View {
+        let songs = AudioPlayerManager.shared.playable(songs)
         let matches = songs.filter { $0.isTagged(context) }
         let usesAll = matches.isEmpty && context != .all
         let shown = usesAll ? songs.filter { $0.isTagged(.all) } : matches

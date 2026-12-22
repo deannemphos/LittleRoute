@@ -38,6 +38,7 @@ class AudioPlayerManager: NSObject, AVAudioPlayerDelegate {
     /// The current import, or the last one until its results are dismissed.
     private(set) var importSession: ImportSession?
     var history: ListeningHistory
+    var playlists: PlaylistStore
 
     @ObservationIgnored private var recordedPlay = false
     @ObservationIgnored private var orderedQueue: [Song] = []
@@ -79,6 +80,7 @@ class AudioPlayerManager: NSObject, AVAudioPlayerDelegate {
         self.managesSystemAudio = managesSystemAudio
         self.positionStore = positionStore
         self.history = ListeningHistory(store: positionStore)
+        self.playlists = PlaylistStore(store: positionStore)
         self.saveChanges = saveChanges
         super.init()
         if managesSystemAudio {
@@ -279,9 +281,24 @@ class AudioPlayerManager: NSObject, AVAudioPlayerDelegate {
         }
     }
 
-    private func resolveQueue(context: MusicContext, shuffle: Bool, songs: [Song],
+    /// The active playlist's songs, or the whole library without one.
+    func playable(_ library: [Song]) -> [Song] {
+        guard let playlist = playlists.active else { return library }
+        let members = library.filter(playlist.contains)
+        return members.isEmpty ? library : members
+    }
+
+    func editPlaylists(songs library: [Song], _ edit: (inout PlaylistStore) -> Void) {
+        let previous = playlists.active?.songIDs ?? []
+        edit(&playlists)
+        guard playlists.active?.songIDs ?? [] != previous else { return }
+        reloadQueue(newContext: currentContext, shuffle: isShuffled, songs: library)
+    }
+
+    private func resolveQueue(context: MusicContext, shuffle: Bool, songs library: [Song],
                               automatic: Bool = false) {
-        hasLibrarySongs = !songs.isEmpty
+        let songs = playable(library)
+        hasLibrarySongs = !library.isEmpty
         if automatic || songs.isEmpty || context != currentContext { isLibraryQueue = false }
         if isLibraryQueue {
             setQueue(songs, shuffle: shuffle)
@@ -513,6 +530,19 @@ class AudioPlayerManager: NSObject, AVAudioPlayerDelegate {
         play(song: song)
     }
 
+    /// Switches to a playlist, or the library for nil. Playing music keeps playing and paused music stays paused.
+    /// When no song fits the current context, all of them queue.
+    func activate(playlist id: Playlist.ID?, songs library: [Song]) {
+        guard !library.isEmpty else { return }
+        let wasPlaying = !isPaused
+        cancelTransition()
+        playlists.activate(id)
+        isLibraryQueue = false
+        resolveQueue(context: currentContext, shuffle: isShuffled, songs: library)
+        if songQueue.isEmpty { useLibraryQueue(playable(library)) }
+        settleQueue(keepCurrentSong: true, autoplay: wasPlaying)
+    }
+
     private func useLibraryQueue(_ songs: [Song]) {
         hasLibrarySongs = true
         isKeepingPreviousQueue = false
@@ -586,7 +616,8 @@ class AudioPlayerManager: NSObject, AVAudioPlayerDelegate {
                           forKey: "playbackPosition")
     }
 
-    private func restorePosition(from songs: [Song]) -> Bool {
+    private func restorePosition(from library: [Song]) -> Bool {
+        let songs = playable(library)
         guard let saved = positionStore?.dictionary(forKey: "playbackPosition"),
               let name = saved["name"] as? String, let imported = saved["imported"] as? Bool,
               let time = saved["time"] as? Double, time.isFinite, time >= 0,
@@ -1154,6 +1185,7 @@ class AudioPlayerManager: NSObject, AVAudioPlayerDelegate {
             }
             try saveChanges(writer)
             history.forget(deletedID)
+            playlists.forget(deletedID)
             var notes: [String] = []
             if let recovery { Self.removeFile(recovery, notes: &notes) }
             importReport = ([restoresBundle ? "Imported copy removed; the bundled song and its tags were kept." : "Song deleted. Import the original file to add it again."] + notes).joined(separator: "\n")

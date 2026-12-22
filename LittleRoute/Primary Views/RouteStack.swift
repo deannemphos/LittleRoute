@@ -5,6 +5,7 @@ import UniformTypeIdentifiers
 enum Route: Hashable {
     case library, queue, imported
     case contexts([PersistentIdentifier], selected: Bool)
+    case playlistSongs(Playlist.ID)
 }
 
 /// Opens the system file picker for MP3s from any page of a `RouteStack`.
@@ -40,6 +41,7 @@ struct RouteStack<Root: View>: View {
                 case .queue: QueueScreen()
                 case .imported: ImportedScreen(path: $path)
                 case .contexts(let songs, let selected): ContextsScreen(songIDs: songs, selected: selected)
+                case .playlistSongs(let id): PlaylistSongsScreen(playlistID: id)
                 }
             }
         }
