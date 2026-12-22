@@ -7,7 +7,7 @@ struct NowPlaying: View {
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        VStack(spacing: Space.s) {
+        VStack(spacing: 0) {
             if typeSize.isAccessibilitySize {
                 names.lineLimit(2)
                 HStack(spacing: Space.xl) { shuffle; loop }
@@ -52,7 +52,7 @@ private struct PlaybackProgress: View {
 
     var body: some View {
         let time = dragged ?? min(audio.currentTime, audio.songLength)
-        VStack(spacing: Space.s) {
+        VStack(spacing: 0) {
             Scrubber(time: time, duration: audio.songLength, dragged: $dragged, onSeek: audio.seek)
                 .padding(.horizontal, -Space.margin)
                 .disabled(audio.songLength <= 0)
@@ -104,9 +104,9 @@ private struct Scrubber: View {
                 .frame(width: 0)
             }
             .overlay { Rectangle().fill(palette.accent).frame(width: 5, height: 30) }
-            .frame(height: Size.hit)
+            .frame(height: Size.scrubber)
             .clipped()
-            .contentShape(Rectangle())
+            .contentShape(Rectangle().inset(by: (Size.scrubber - Size.hit) / 2))
             .gesture(drag)
             .accessibilityElement()
             .accessibilityLabel("Playback position")
