@@ -28,6 +28,7 @@ struct QueueScreen: View {
                 .padding(.vertical, Space.s)
             }
             .scrollIndicators(.hidden)
+            .fadesAtEdges()
         }
         .screen(audio.currentContext.palette)
         .sensoryFeedback(.impact(weight: .light), trigger: playTap)

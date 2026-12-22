@@ -42,8 +42,10 @@ private struct LibraryContent: View {
     @Environment(\.musicPicker) private var musicPicker
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.surface) private var surface
     @AppStorage("contextLocked") private var contextLocked = false
     @Query private var songs: [Song]
+    @State private var viewedID: Playlist.ID?
     @State private var collection = Collection.all
     @State private var albums: [String: LibraryAlbum] = [:]
     @State private var album: LibraryAlbum?
@@ -53,24 +55,27 @@ private struct LibraryContent: View {
     @State private var drag = SongDrag()
     @State private var tagging = SongTagging()
     @State private var actions = SongActions()
+    @State private var playlistActions = PlaylistActions()
     @State private var addingTo: Song?
     @State private var bubble: OpenBubble?
     @State private var playTap = 0
-    @State private var isScrolled = false
 
     init(path: Binding<[Route]>, sort: Binding<LibrarySort>) {
         _path = path
         _sort = sort
         _songs = Query(sort: sort.wrappedValue.descriptors)
+        _viewedID = State(initialValue: AudioPlayerManager.shared.playlists.active?.id)
     }
 
     var body: some View {
-        let imported = songs.filter(\.isImported)
+        let library = songs.filter(\.isImported)
+        let playlist = viewed
+        let imported = playlist.map { library.filter($0.contains) } ?? library
         let shown = visible(imported)
         GeometryReader { proxy in
             let height = proxy.size.height + proxy.safeAreaInsets.top + proxy.safeAreaInsets.bottom
             VStack(spacing: 0) {
-                header(shown, isEmpty: imported.isEmpty)
+                header(shown, isEmpty: library.isEmpty)
                 if storeHealth.isDegraded {
                     Text("Your library can't be opened. Nothing was deleted. Close LittleRoute and open it again.")
                         .type(.body).padding(Space.margin)
@@ -81,7 +86,17 @@ private struct LibraryContent: View {
                         ImportBar(session: session, onStop: audio.cancelImport, onOpen: { path.append(.imported) },
                                   onDismiss: audio.clearImportSession)
                     }
-                    list(imported: imported, shown: shown)
+                    Group {
+                        if playlist != nil && imported.isEmpty && !library.isEmpty {
+                            emptyPlaylist
+                        } else {
+                            list(imported: library, shown: shown, playlist: playlist)
+                        }
+                    }
+                    .overlay(alignment: .bottomTrailing) {
+                        if !library.isEmpty { playButton.offset(y: Size.hit) }
+                    }
+                    .zIndex(1)
                     BubbleCluster(counts: counts(imported), drag: drag, onOpen: open)
                         .frame(maxWidth: 500)
                         .frame(height: height * (typeSize.isAccessibilitySize ? 0.36 : 0.44))
@@ -106,6 +121,10 @@ private struct LibraryContent: View {
         .sensoryFeedback(.selection, trigger: playTap)
         .dialogs(for: tagging)
         .dialogs(for: actions)
+        .dialogs(for: playlistActions, songs: songs) { id in
+            view(id)
+            path.append(.playlistSongs(id))
+        }
         .confirmationDialog("Add to", isPresented: Binding(
             get: { addingTo != nil }, set: { if !$0 { addingTo = nil } }
         ), titleVisibility: .visible, presenting: addingTo) { song in
@@ -119,9 +138,9 @@ private struct LibraryContent: View {
             }
             query = searchInput ?? ""
         }
-        .task(id: collection == .albums && !audio.isImporting ? imported.map(\.songName) : nil) {
+        .task(id: collection == .albums && !audio.isImporting ? library.map(\.songName) : nil) {
             guard collection == .albums, !audio.isImporting else { return }
-            let index = await AlbumIndex.shared.read(imported.map(\.songName))
+            let index = await AlbumIndex.shared.read(library.map(\.songName))
             guard !Task.isCancelled else { return }
             albums = index
             if let album, !index.values.contains(album) { self.album = nil }
@@ -144,14 +163,16 @@ private struct LibraryContent: View {
                         path.append(.contexts(shown.map(\.persistentModelID), selected: album != nil))
                     }
                     .disabled(shown.isEmpty || audio.isImporting)
-                    IconButton(icon: .add, label: "Import music", action: musicPicker.open)
-                        .disabled(audio.isImporting)
-                        .accessibilityIdentifier("importMusic")
+                    addMenu(isEmpty: isEmpty)
                 }
             }
             Group {
-                if searchInput == nil {
-                    ScreenTitle(album?.title ?? collection.title)
+                if storeHealth.isDegraded {
+                    ScreenTitle("Library").padding(.horizontal, Space.margin)
+                } else if searchInput == nil {
+                    PlaylistTitles(selectedTitle: narrowedTitle, playlists: audio.playlists.all,
+                                   selectedID: viewed?.id, actions: playlistActions, onSelect: view)
+                        .disabled(audio.isImporting)
                 } else {
                     TextField("", text: Binding(
                         get: { searchInput ?? "" },
@@ -164,10 +185,42 @@ private struct LibraryContent: View {
                         .autocorrectionDisabled()
                         .submitLabel(.search)
                         .accessibilityLabel("Search")
+                        .padding(.horizontal, Space.margin)
                 }
             }
-            .padding(.horizontal, Space.margin)
         }
+    }
+
+    private var narrowedTitle: String? {
+        album?.title ?? (viewed == nil ? collection.title : nil)
+    }
+
+    private var viewed: Playlist? { audio.playlists[viewedID] }
+
+    private func view(_ id: Playlist.ID?) {
+        guard id != viewed?.id else { return }
+        collection = .all
+        album = nil
+        playTap += 1
+        viewedID = id
+    }
+
+    private func addMenu(isEmpty: Bool) -> some View {
+        Menu {
+            Button("Add songs", systemImage: "music.note", action: musicPicker.open)
+                .accessibilityIdentifier("importMusic")
+            Button("Create playlist", systemImage: "music.note.list", action: playlistActions.create)
+                .disabled(isEmpty)
+        } label: {
+            Icon(.add)
+                .foregroundStyle(Palette.paper.ink)
+                .frame(width: Size.hit, height: Size.hit)
+                .contentShape(Rectangle())
+        }
+        .opacity(audio.isImporting ? 0.4 : 1)
+        .disabled(audio.isImporting)
+        .accessibilityLabel("Add")
+        .accessibilityIdentifier("addMenu")
     }
 
     private var filterMenu: some View {
@@ -229,7 +282,7 @@ private struct LibraryContent: View {
         }
     }
 
-    private func list(imported: [Song], shown: [Song]) -> some View {
+    private func list(imported: [Song], shown: [Song], playlist: Playlist?) -> some View {
         ScrollView {
             LazyVStack(spacing: 0) {
                 if imported.isEmpty && !audio.isImporting {
@@ -243,29 +296,73 @@ private struct LibraryContent: View {
                 } else if collection == .albums && album == nil {
                     albumRows(shown)
                 } else {
-                    ForEach(shown) { song in row(song) }
+                    ForEach(shown) { song in row(song, in: playlist) }
                 }
+                if let playlist, !imported.isEmpty, searchInput == nil, album == nil { addSongsRow(to: playlist) }
             }
             .padding(.horizontal, Space.margin)
             .padding(.vertical, Space.s)
         }
         .scrollIndicators(.hidden)
-        .onScrollGeometryChange(for: Bool.self) {
-            $0.contentOffset.y + $0.contentInsets.top > 1
-        } action: { _, scrolled in
-            withAnimation(.easeOut(duration: 0.2)) { isScrolled = scrolled }
-        }
-        .mask {
-            VStack(spacing: 0) {
-                LinearGradient(colors: [.black.opacity(isScrolled ? 0 : 1), .black], startPoint: .top, endPoint: .bottom)
-                    .frame(height: 24)
-                Color.black
-                LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: 36)
-            }
-        }
+        .fadesAtEdges()
     }
 
-    private func row(_ song: Song) -> some View {
+    private var emptyPlaylist: some View {
+        Button { if let viewedID { path.append(.playlistSongs(viewedID)) } } label: {
+            HStack(spacing: 0) {
+                Icon(.add, size: 20)
+                Text(verbatim: "\u{a0}\u{a0}\u{a0}\u{a0}").type(.label).accessibilityHidden(true)
+                Text("No songs in this playlist, add some to start listening!").type(.label)
+                    .multilineTextAlignment(.leading)
+            }
+            .padding(.horizontal, Space.margin)
+            .padding(.vertical, Space.m)
+            .surface(in: Capsule())
+        }
+        .buttonStyle(PlayerButtonStyle())
+        .disabled(audio.isImporting)
+        .accessibilityIdentifier("addSongsToPlaylist")
+        .padding(.horizontal, Space.margin)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var playButton: some View {
+        let id = viewed?.songIDs.isEmpty == false ? viewed?.id : nil
+        return Button {
+            playTap += 1
+            audio.activate(playlist: id, songs: songs)
+        } label: {
+            Icon(.play, size: 20)
+                .foregroundStyle(surface == .solid ? Palette.paper.ground : Palette.paper.ink)
+                .frame(width: Size.hit, height: Size.hit)
+                .surface(\.ink, in: Circle())
+        }
+        .buttonStyle(PlayerButtonStyle())
+        .disabled(audio.isImporting)
+        .accessibilityLabel("Play from \(audio.playlists[id]?.name ?? "Library")")
+        .accessibilityAddTraits(audio.playlists.active?.id == id ? .isSelected : [])
+        .accessibilityIdentifier("playPlaylist")
+        .padding(.trailing, Space.gutter)
+    }
+
+    private func addSongsRow(to playlist: Playlist) -> some View {
+        Button { path.append(.playlistSongs(playlist.id)) } label: {
+            HStack(spacing: Space.m) {
+                Icon(.add, size: 20)
+                    .frame(width: Size.hit, height: Size.hit)
+                    .surface(in: Circle())
+                Text("Add songs to this playlist").type(.label)
+                Spacer(minLength: 0)
+            }
+            .frame(minHeight: 60)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(PlayerButtonStyle())
+        .disabled(audio.isImporting)
+        .accessibilityIdentifier("addSongsToPlaylist")
+    }
+
+    private func row(_ song: Song, in playlist: Playlist?) -> some View {
         let isCurrent = audio.currentSong?.songName == song.songName
         return Button { play(song) } label: {
             SongRow(song: song, isCurrent: isCurrent, isPlaying: !audio.isPaused, showsContexts: true)
@@ -273,7 +370,9 @@ private struct LibraryContent: View {
         .buttonStyle(PlayerButtonStyle(dimsWhenDisabled: false))
         .opacity(drag.song?.persistentModelID == song.persistentModelID ? 0.25 : 1)
         .gesture(HoldToDrag(song: song, drag: drag, isEnabled: !audio.isImporting, onDrop: drop))
-        .songMenu(song, actions: actions, onOpen: drag.cancel)
+        .songMenu(song, actions: actions, onOpen: drag.cancel, onRemoveFromPlaylist: playlist.map { playlist in
+            { audio.editPlaylists(songs: songs) { $0.remove(song.listeningID, from: playlist.id) } }
+        })
         .disabled(audio.isImporting)
         .accessibilityAction(named: "Add to") { addingTo = song }
         .accessibilityIdentifier("song.\(song.songName)")
@@ -296,7 +395,8 @@ private struct LibraryContent: View {
     private func play(_ song: Song) {
         playTap += 1
         contextLocked = true
-        audio.playFromLibrary(song, songs: songs)
+        audio.playlists.activate(viewed?.id)
+        audio.playFromLibrary(song, songs: audio.playable(songs))
     }
 
     // MARK: Bubbles

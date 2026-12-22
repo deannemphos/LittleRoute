@@ -38,6 +38,7 @@ struct BubbleScreen: View {
                     .frame(maxWidth: .infinity, minHeight: proxy.size.height)
                 }
                 .scrollIndicators(.hidden)
+                .fadesAtEdges()
             }
             Text(context.displayName.lowercased()).type(.display)
                 .lineLimit(1).minimumScaleFactor(0.5)

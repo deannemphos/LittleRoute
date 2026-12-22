@@ -92,6 +92,7 @@ enum SampleLibrary {
             }
             try modelContext.save()
             let context = requestedContext ?? .beach
+            audio.playlists = PlaylistStore(store: nil)
             UserDefaults.standard.removeObject(forKey: "playbackPosition")
             audio.reloadQueue(newContext: context, shuffle: false, songs: songs)
             if let first = songs.first(where: { $0.isTagged(context) }), audio.currentSong !== first {

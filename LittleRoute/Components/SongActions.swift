@@ -9,8 +9,9 @@ final class SongActions {
 }
 
 extension View {
-    func songMenu(_ song: Song, actions: SongActions, onOpen: @escaping () -> Void = {}) -> some View {
-        modifier(SongMenu(song: song, actions: actions, onOpen: onOpen))
+    func songMenu(_ song: Song, actions: SongActions, onOpen: @escaping () -> Void = {},
+                  onRemoveFromPlaylist: (() -> Void)? = nil) -> some View {
+        modifier(SongMenu(song: song, actions: actions, onOpen: onOpen, onRemoveFromPlaylist: onRemoveFromPlaylist))
     }
 
     func dialogs(for actions: SongActions) -> some View { modifier(DeletionDialog(actions: actions)) }
@@ -20,6 +21,7 @@ private struct SongMenu: ViewModifier {
     let song: Song
     let actions: SongActions
     let onOpen: () -> Void
+    let onRemoveFromPlaylist: (() -> Void)?
     private let audio = AudioPlayerManager.shared
     @AppStorage("contextLocked") private var contextLocked = false
     @Environment(\.palette) private var palette
@@ -34,6 +36,9 @@ private struct SongMenu: ViewModifier {
                 Button(favoriteTitle, systemImage: isFavorite ? "heart.slash" : "heart", action: toggleFavorite)
                 Button("Play next", systemImage: "text.line.first.and.arrowtriangle.forward", action: playNext)
                     .disabled(isCurrent)
+                if let onRemoveFromPlaylist {
+                    Button("Remove from playlist", systemImage: "minus.circle", action: onRemoveFromPlaylist)
+                }
                 if song.isImported {
                     Button("Delete", systemImage: "trash", role: .destructive) { actions.pendingDeletion = song }
                         .disabled(audio.isImporting)
@@ -50,6 +55,7 @@ private struct SongMenu: ViewModifier {
             .accessibilityActions {
                 Button(favoriteTitle, action: toggleFavorite)
                 if !isCurrent { Button("Play next", action: playNext) }
+                if let onRemoveFromPlaylist { Button("Remove from playlist", action: onRemoveFromPlaylist) }
                 if song.isImported && !audio.isImporting {
                     Button("Delete") { actions.pendingDeletion = song }
                 }

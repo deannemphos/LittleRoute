@@ -1,7 +1,7 @@
 import SwiftUI
 
 enum TypeStyle {
-    case display, heading, label, time, body, sub, caption, chip, chipOn
+    case display, displaySmall, heading, label, time, body, sub, caption, chip, chipOn
 
     enum Weight: String {
         case light = "PlusJakartaSans-Regular_Light"
@@ -11,7 +11,7 @@ enum TypeStyle {
 
     var weight: Weight {
         switch self {
-        case .display, .heading, .label, .time, .chipOn: .bold
+        case .display, .displaySmall, .heading, .label, .time, .chipOn: .bold
         case .body, .chip: .regular
         case .sub, .caption: .light
         }
@@ -20,6 +20,7 @@ enum TypeStyle {
     var size: CGFloat {
         switch self {
         case .display: 44
+        case .displaySmall: 36
         case .heading: 19
         case .body: 16
         case .label, .sub: 15
@@ -31,6 +32,7 @@ enum TypeStyle {
     var lineHeight: CGFloat {
         switch self {
         case .display: 48
+        case .displaySmall: 40
         case .heading, .body: 24
         case .label, .sub: 20
         case .chip, .chipOn: 18
@@ -41,7 +43,7 @@ enum TypeStyle {
     /// In ems.
     var tracking: CGFloat {
         switch self {
-        case .display: -0.045
+        case .display, .displaySmall: -0.045
         case .heading: -0.015
         case .label: -0.005
         default: 0
@@ -50,7 +52,7 @@ enum TypeStyle {
 
     var textStyle: Font.TextStyle {
         switch self {
-        case .display: .largeTitle
+        case .display, .displaySmall: .largeTitle
         case .heading: .title3
         case .body: .callout
         case .label, .sub, .chip, .chipOn: .subheadline

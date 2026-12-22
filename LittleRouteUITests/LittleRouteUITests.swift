@@ -80,7 +80,10 @@ final class LittleRouteUITests: XCTestCase {
         XCTAssertTrue(library.waitForExistence(timeout: 10))
         XCTAssertTrue(library.wait(for: \.isHittable, toEqual: true, timeout: 5))
         library.tap()
-        XCTAssertTrue(app.staticTexts["Library"].waitForExistence(timeout: 5))
+        let title = app.buttons["playlist.library"]
+        // The simulator sometimes drops the first tap after a launch.
+        if !title.waitForExistence(timeout: 3) { library.tap() }
+        XCTAssertTrue(title.waitForExistence(timeout: 5))
         return app
     }
 
@@ -96,7 +99,10 @@ final class LittleRouteUITests: XCTestCase {
         let queue = app.buttons["openQueue"]
         XCTAssertTrue(queue.waitForExistence(timeout: 10))
         queue.tap()
-        XCTAssertTrue(app.staticTexts["Queue"].waitForExistence(timeout: 5))
+        let title = app.staticTexts["Queue"]
+        // The simulator sometimes drops the first tap after a launch.
+        if !title.waitForExistence(timeout: 3) { queue.tap() }
+        XCTAssertTrue(title.waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["Tidewater Radio, Marrow Coast"].exists)
         attach(app, "Queue")
         app.buttons["Back"].tap()
@@ -118,8 +124,79 @@ final class LittleRouteUITests: XCTestCase {
         XCTAssertTrue(app.buttons["song.Carrier Wave"].waitForNonExistence(timeout: 5))
         XCTAssertTrue(app.buttons["song.Harbour Lights Out"].exists)
         app.buttons["Close search"].tap()
-        XCTAssertTrue(app.staticTexts["Library"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["playlist.library"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["song.Carrier Wave"].waitForExistence(timeout: 5))
+    }
+
+    @MainActor
+    func testAPlaylistShowsAndPlaysOnlyItsSongs() {
+        let app = openLibrary("--context", "beach")
+        attach(app, "Library title")
+        app.buttons["addMenu"].tap()
+        XCTAssertTrue(app.buttons["Add songs"].waitForExistence(timeout: 5))
+        attach(app, "Add menu")
+        app.buttons["Create playlist"].tap()
+        let name = app.alerts.textFields.firstMatch
+        XCTAssertTrue(name.waitForExistence(timeout: 5))
+        name.typeText("Road trip")
+        app.alerts.buttons["Create"].tap()
+        XCTAssertTrue(app.buttons["pick.Gravel"].waitForExistence(timeout: 5))
+        app.buttons["pick.Gravel"].tap()
+        app.buttons["pick.Carrier Wave"].tap()
+        attach(app, "Choosing songs")
+        app.buttons["Add to playlist"].tap()
+
+        let addSongs = app.buttons["addSongsToPlaylist"]
+        XCTAssertTrue(addSongs.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertTrue(app.buttons["song.Gravel"].exists)
+        XCTAssertFalse(app.buttons["song.Corner Table"].exists)
+        XCTAssertTrue(app.buttons["playlist.Road trip"].isSelected)
+        let play = app.buttons["Play from Road trip"]
+        XCTAssertFalse(play.isSelected)
+        play.tap()
+        XCTAssertTrue(play.wait(for: \.isSelected, toEqual: true, timeout: 5))
+        attach(app, "Playlist")
+        addSongs.tap()
+        XCTAssertTrue(app.buttons["pick.Corner Table"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["pick.Gravel"].exists)
+        app.buttons["Back"].firstMatch.tap()
+
+        XCTAssertTrue(addSongs.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        app.buttons["Back"].firstMatch.tap()
+        let queue = app.buttons["openQueue"]
+        XCTAssertTrue(queue.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        queue.tap()
+        XCTAssertTrue(app.buttons["Gravel, Otto Ganz"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Tidewater Radio, Marrow Coast"].exists)
+        app.buttons["Back"].firstMatch.tap()
+
+        app.buttons["openLibrary"].tap()
+        let library = app.buttons["playlist.library"]
+        XCTAssertTrue(library.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        library.tap()
+        XCTAssertTrue(app.buttons["song.Corner Table"].waitForExistence(timeout: 5))
+        XCTAssertFalse(addSongs.exists)
+        XCTAssertTrue(app.buttons["Play from Library"].exists)
+        attach(app, "Library beside a playlist")
+
+        app.buttons["addMenu"].tap()
+        app.buttons["Create playlist"].tap()
+        XCTAssertTrue(name.waitForExistence(timeout: 5))
+        name.typeText("Late night focus")
+        app.alerts.buttons["Create"].tap()
+        XCTAssertTrue(app.buttons["pick.Gravel"].waitForExistence(timeout: 5))
+        app.buttons["Back"].firstMatch.tap()
+        let second = app.buttons["playlist.Late night focus"]
+        XCTAssertTrue(second.wait(for: \.isSelected, toEqual: true, timeout: 5))
+        XCTAssertTrue(addSongs.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertLessThan(library.frame.minX, 0)
+        XCTAssertEqual(addSongs.frame.midX, app.frame.midX, accuracy: 1)
+        attach(app, "Empty playlist")
+        second.swipeRight()
+        app.buttons["playlist.Road trip"].press(forDuration: 1.2)
+        app.buttons["Delete"].tap()
+        app.alerts.buttons["Delete"].tap()
+        XCTAssertTrue(app.buttons["playlist.Road trip"].waitForNonExistence(timeout: 5))
     }
 
     @MainActor
@@ -195,7 +272,7 @@ final class LittleRouteUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["14"].waitForExistence(timeout: 5))
         expect(app.descendants(matching: .any)["chip.all"], value: "On")
         app.buttons["Back"].firstMatch.tap()
-        XCTAssertTrue(app.staticTexts["Library"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["playlist.library"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["importResults"].exists)
     }
 

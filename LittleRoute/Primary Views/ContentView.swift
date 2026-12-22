@@ -92,13 +92,15 @@ struct ContentView: View {
                 Transport(audio: audio, height: height)
                     .disabled(audio.songQueue.isEmpty)
                 SquareRow(height: Size.hit) {
-                    IconButton(icon: .library, label: "Library", filled: true) { path = [.library] }
-                        .frame(maxWidth: .infinity)
-                        .accessibilityIdentifier("openLibrary")
-                    Color.clear.accessibilityHidden(true)
                     IconButton(icon: .queue, label: "Queue", filled: true) { path = [.queue] }
+                        .offset(x: -Space.l)
                         .frame(maxWidth: .infinity)
                         .accessibilityIdentifier("openQueue")
+                    Color.clear.accessibilityHidden(true)
+                    IconButton(icon: .library, label: "Library", filled: true) { path = [.library] }
+                        .offset(x: Space.l)
+                        .frame(maxWidth: .infinity)
+                        .accessibilityIdentifier("openLibrary")
                 }
             }
         }

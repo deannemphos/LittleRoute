@@ -45,6 +45,11 @@ moving opens Favorite, Play next and Delete. The sliders beside search hold
 Favorites, Recent, Albums and sorting. Contexts edits one song, or many at once.
 Opening Contexts from an album starts with its songs selected.
 
+Plus adds songs or creates a playlist. Playlists sit beside the Library title;
+tapping one shows its songs, and the play button makes it the active one without
+starting or pausing the music. While one is active, contexts choose only from its songs. An empty playlist plays the
+whole library. Hold a title to rename or delete it.
+
 Liquid Glass in Settings switches every filled control between solid, the default,
 and glass (`Design/Surface.swift`). The Contexts selection panel is always glass.
 Reduce Transparency, Low Energy and Low Power Mode keep everything solid.
