@@ -62,7 +62,7 @@ struct ContextClassifierTests {
         #expect(atTheDoor.context == .nightlife)
 
         let downTheStreet = ContextClassifier.evaluate(
-            places: [mapItem(category: .nightlife, metersEast: 70), restaurant, hotel], userLocation: user)
+            places: [mapItem(category: .nightlife, metersEast: 100), restaurant, hotel], userLocation: user)
         #expect(downTheStreet.context == .city)
     }
 

@@ -21,7 +21,7 @@ struct ContextClassifier {
     }
 
     // A place the listener pinned themselves outweighs anything inferred from
-    // MapKit: above the beach's 1.30, so it holds most of its own radius even
+    // MapKit: above nightlife's 1.50, so it holds most of its own radius even
     // inside a large park. Custom zones carry their own radius, not a profile's.
     static let customSpecificity: Double = 2.0
 
@@ -170,8 +170,8 @@ struct ContextClassifier {
         .store: Profile(effectiveRadius: 90, specificity: 0.80, debt: 0.0),
         .park: Profile(effectiveRadius: 600, specificity: 1.20, debt: 0.0),
         .city: Profile(effectiveRadius: 400, specificity: 0.90, debt: 0.0),
-        // Compact like a gym, but outranks the places it usually sits among.
-        .nightlife: Profile(effectiveRadius: 120, specificity: 1.30, debt: 0.0),
+        // Outranks the places it usually sits among.
+        .nightlife: Profile(effectiveRadius: 170, specificity: 1.50, debt: 0.0),
     ]
 
     // How far out the POI search has to reach: far enough that the widest
