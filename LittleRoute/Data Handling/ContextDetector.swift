@@ -376,6 +376,7 @@ final class ContextDetector {
         for region in cache where !customOnly {
             for zone in region.zones { records[zone.id] = zone }
         }
+        records = scaledByDensity(records, around: location, projection: projection)
         for place in customPlaces where place.isValid {
             guard let context = MusicContext(storageKey: place.contextKey),
                   Self.customPlaceContexts.contains(context) else { continue }
@@ -403,7 +404,7 @@ final class ContextDetector {
         }
         let nearby = ranked.prefix(ContextZoneGeometry.maximumSites).map(\.zone).sorted { $0.id < $1.id }
         let sites = nearby.compactMap { zone -> ContextZoneGeometry.Site? in
-            // A POI zone's radius is already its profile's effective radius.
+            // A POI zone's radius is its profile's reach, already scaled by density.
             guard let specificity = zone.isCustom ? ContextClassifier.customSpecificity
                     : ContextClassifier.profile(for: zone.context)?.specificity else { return nil }
             return .init(id: zone.id,
@@ -465,6 +466,29 @@ final class ContextDetector {
                 Log.context.error("Zone geometry could not be generated")
             }
         }
+    }
+
+    private func scaledByDensity(_ records: [String: ContextClassifier.Zone], around location: CLLocation,
+                                 projection: ZoneProjection) -> [String: ContextClassifier.Zone] {
+        func project(_ coordinate: CLLocationCoordinate2D) -> ContextZoneGeometry.Point {
+            projection.point(latitude: coordinate.latitude, longitude: coordinate.longitude)
+        }
+        let zones = Array(records.values)
+        let points = zones.map { project($0.coordinate) }
+        let searched = cache.map { project($0.location.coordinate) }
+        var scaled = records
+        for (index, zone) in zones.enumerated() {
+            guard let profile = ContextClassifier.profile(for: zone.context) else { continue }
+            let margin = searched.map { searchRadius - hypot($0.x - points[index].x, $0.y - points[index].y) }.max() ?? 0
+            let radius = ZoneDensity.reach(of: profile.effectiveRadius,
+                                           scale: ZoneDensity.scale(at: index, among: points, searchedMargin: margin))
+            let distance = location.distance(from: CLLocation(latitude: zone.coordinate.latitude,
+                                                              longitude: zone.coordinate.longitude))
+            scaled[zone.id] = ContextClassifier.Zone(id: zone.id, name: zone.name, coordinate: zone.coordinate,
+                                                     context: zone.context, radius: radius,
+                                                     score: max(0, 1 - distance / radius) * profile.specificity)
+        }
+        return scaled
     }
 
     private func updateWeather(at location: CLLocation) {

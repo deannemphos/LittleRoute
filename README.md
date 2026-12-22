@@ -63,6 +63,7 @@ circles. A broad park or beach can outweigh a smaller nearby venue; it is not a
 nearest-place Voronoi map. Rendering and geographic lookup share the same bounded
 10 m sampled score mesh, including holes and disconnected regions. These are
 approximate listening areas inferred from MapKit POIs, not property boundaries.
+Places with few neighbors reach up to three times farther, capped at 600 m.
 MapKit may omit places. Ground outside the loaded core is unknown, not a confirmed
 Traveling zone. Sub-mesh islands may be missed; synthetic reference fixtures are
 checked outside a 20 m boundary-ambiguity band.
