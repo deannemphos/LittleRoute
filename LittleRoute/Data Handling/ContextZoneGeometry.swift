@@ -34,6 +34,17 @@ struct ContextZoneGeometry: Sendable {
         let context: String
         let outline: [Point]
         let holes: [[Point]]
+
+        func contains(_ point: Point, clearance: Double) -> Bool {
+            let rings = [outline] + holes
+            return ContextZoneGeometry.contains(point, ring: outline)
+                && !holes.contains { ContextZoneGeometry.contains(point, ring: $0) }
+                && rings.allSatisfy { ring in
+                    ring.indices.allSatisfy {
+                        ContextZoneGeometry.distance(point, from: ring[$0], to: ring[($0 + 1) % ring.count]) >= clearance
+                    }
+                }
+        }
     }
 
     enum GeometryError: Error, LocalizedError {
@@ -338,7 +349,7 @@ struct ContextZoneGeometry: Sendable {
         }
     }
 
-    private static func contains(_ point: Point, ring: [Point]) -> Bool {
+    fileprivate static func contains(_ point: Point, ring: [Point]) -> Bool {
         var inside = false
         for index in ring.indices {
             let a = ring[index]
@@ -351,7 +362,7 @@ struct ContextZoneGeometry: Sendable {
         return inside
     }
 
-    private static func distance(_ point: Point, from a: Point, to b: Point) -> Double {
+    fileprivate static func distance(_ point: Point, from a: Point, to b: Point) -> Double {
         let dx = b.x - a.x
         let dy = b.y - a.y
         let length = dx * dx + dy * dy

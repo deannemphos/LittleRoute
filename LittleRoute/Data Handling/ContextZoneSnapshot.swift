@@ -36,13 +36,16 @@ struct ContextZoneSnapshot {
     var generatedAt: Date
     let knownOnly: Bool
     let regions: [MapRegion]
+    let iconSpots: [String: [ContextZoneGeometry.Point]]
 
     // knownOnly leaves unclaimed ground undrawn: without a search it is unknown, not Traveling.
-    init(geometry: ContextZoneGeometry, projection: ZoneProjection, generatedAt: Date, knownOnly: Bool = false) {
+    init(geometry: ContextZoneGeometry, projection: ZoneProjection, generatedAt: Date, knownOnly: Bool = false,
+         iconSpots: [String: [ContextZoneGeometry.Point]] = [:]) {
         self.geometry = geometry
         self.projection = projection
         self.generatedAt = generatedAt
         self.knownOnly = knownOnly
+        self.iconSpots = iconSpots
         self.regions = geometry.regions.compactMap { region in
             guard let context = MusicContext(storageKey: region.context),
                   !(knownOnly && region.context == ContextZoneGeometry.fallback) else { return nil }

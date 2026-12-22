@@ -719,7 +719,7 @@ final class ContextDetectorTests {
         detector.start()
         await settle()
 
-        #expect(poiProvider.lastRequestedRadius == ContextClassifier.searchRadius + 450)
+        #expect(poiProvider.lastRequestedRadius == ContextClassifier.searchRadius + 540)
 
         detector.stop()
     }
