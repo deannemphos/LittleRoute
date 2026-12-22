@@ -170,8 +170,8 @@ struct ContextClassifier {
         .store: Profile(effectiveRadius: 90, specificity: 0.80, debt: 0.0),
         .park: Profile(effectiveRadius: 600, specificity: 1.20, debt: 0.0),
         .city: Profile(effectiveRadius: 400, specificity: 0.90, debt: 0.0),
-        // Compact like a restaurant, but outranks the ones it usually sits among.
-        .nightlife: Profile(effectiveRadius: 80, specificity: 1.00, debt: 0.0),
+        // Compact like a gym, but outranks the places it usually sits among.
+        .nightlife: Profile(effectiveRadius: 120, specificity: 1.30, debt: 0.0),
     ]
 
     // How far out the POI search has to reach: far enough that the widest
