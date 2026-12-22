@@ -113,6 +113,14 @@ private struct PlaybackSettingsView: View {
                 }
                 Toggle("Variety", isOn: Binding(get: { contextDetector.varietyEnabled },
                                                set: contextDetector.setVarietyEnabled))
+                NavigationLink {
+                    ActiveContextsView(contextDetector: contextDetector)
+                } label: {
+                    LabeledContent("Active Contexts") {
+                        Text(contextDetector.disabledContexts.isEmpty ? "All" : "\(contextDetector.disabledContexts.count) off")
+                    }
+                }
+                .accessibilityIdentifier("activeContexts")
                 Toggle("Adapt in Background", isOn: $backgroundAdaptationEnabled)
                     .disabled(locationHandler.authorizationStatus != .authorizedWhenInUse &&
                               locationHandler.authorizationStatus != .authorizedAlways && !backgroundAdaptationEnabled)
@@ -168,6 +176,53 @@ private struct PlaybackSettingsView: View {
     }
 }
 
+private struct ActiveContextsView: View {
+    let contextDetector: ContextDetector
+    @AppStorage("contextDisablingAcknowledged") private var disablingAcknowledged = false
+    @State private var pendingDisable: MusicContext?
+
+    var body: some View {
+        Form {
+            Section {
+                ForEach(ContextDetector.disableableContexts, id: \.self) { context in
+                    Toggle(isOn: isEnabled(context)) {
+                        Label { Text(context.displayName) } icon: { ContextIcon(context: context, size: 24) }
+                    }
+                    .accessibilityIdentifier("contextEnabled.\(context.storageKey)")
+                }
+            } footer: {
+                Text("Contexts you turn off are left out of your zones, and the next closest context takes over. Traveling always stays on for when nothing else is nearby.")
+            }
+            .paperRows()
+        }
+        .paperForm()
+        .navigationTitle("Active Contexts")
+        .navigationBarTitleDisplayMode(.inline)
+        .sensoryFeedback(.selection, trigger: contextDetector.disabledContexts)
+        .alert("Turn off this context?", isPresented: Binding(
+            get: { pendingDisable != nil }, set: { if !$0 { pendingDisable = nil } }
+        ), presenting: pendingDisable) { context in
+            Button("Turn Off", role: .destructive) {
+                disablingAcknowledged = true
+                contextDetector.setContext(context, enabled: false)
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { context in
+            Text("\(context.displayName) will no longer shape your zones or start its music automatically. The next closest context takes over instead. Your songs keep their contexts, and you can turn it back on here at any time.")
+        }
+    }
+
+    private func isEnabled(_ context: MusicContext) -> Binding<Bool> {
+        Binding(get: { !contextDetector.disabledContexts.contains(context) }, set: { enabled in
+            if enabled || disablingAcknowledged {
+                contextDetector.setContext(context, enabled: enabled)
+            } else {
+                pendingDisable = context
+            }
+        })
+    }
+}
+
 private struct StorageSection: View {
     @State private var summary = "Calculating…"
     @State private var showLibrary = false
@@ -214,6 +269,10 @@ private struct CustomPlacesView: View {
     @State private var editing: CustomPlace?
     @State private var pendingDeletion: CustomPlace?
 
+    private func isOff(_ context: MusicContext?) -> Bool {
+        context.map(contextDetector.disabledContexts.contains) ?? false
+    }
+
     var body: some View {
         NavigationStack {
             List {
@@ -225,7 +284,7 @@ private struct CustomPlacesView: View {
                         Label {
                             VStack(alignment: .leading) {
                                 Text(place.name)
-                                Text("\(context?.displayName ?? place.contextKey), \(Int(place.radius)) m")
+                                Text("\(context?.displayName ?? place.contextKey), \(Int(place.radius)) m\(isOff(context) ? ", context off" : "")")
                                     .font(TypeStyle.caption.font).foregroundStyle(Palette.paper.sub)
                             }
                         } icon: {
