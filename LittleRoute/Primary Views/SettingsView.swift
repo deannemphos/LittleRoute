@@ -24,6 +24,7 @@ private struct PlaybackSettingsView: View {
     @AppStorage("adaptationEnabled") private var adaptationEnabled = false
     @AppStorage("backgroundAdaptationEnabled") private var backgroundAdaptationEnabled = false
     @AppStorage("lowEnergy") private var lowEnergy = false
+    @AppStorage(Surface.glassKey) private var liquidGlass = false
     @AppStorage("zoneDwell") private var dwell = 30.0
     @AppStorage("musicTransition") private var transition = MusicTransition.fade
     @AppStorage("contextLocked") private var contextLocked = false
@@ -35,6 +36,8 @@ private struct PlaybackSettingsView: View {
         NavigationStack {
             Form {
                 Section {
+                    Toggle("Liquid Glass", isOn: $liquidGlass)
+                        .sensoryFeedback(.selection, trigger: liquidGlass)
                     Menu {
                         ForEach([15, 30, 45, 60, 90], id: \.self) { minutes in
                             Button("\(minutes) minutes") { player.setSleepTimer(minutes: minutes) }

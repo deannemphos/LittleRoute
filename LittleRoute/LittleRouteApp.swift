@@ -54,6 +54,7 @@ struct LittleRouteApp: App {
     @AppStorage("backgroundAdaptationEnabled") private var backgroundAdaptationEnabled = false
     @AppStorage("contextLocked") private var contextLocked = false
     @AppStorage("lowEnergy") private var lowEnergy = false
+    @AppStorage(Surface.glassKey) private var liquidGlass = false
     @AppStorage("zoneDwell") private var dwell = 30.0
     @AppStorage("musicTransition") private var transition = MusicTransition.fade
     @State private var lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
@@ -217,6 +218,7 @@ struct LittleRouteApp: App {
                 .environment(contextDetector)
                 .environment(\.modelStoreHealth, storeHealth)
                 .environment(\.effectsEnabled, !lowEnergy && !lowPower)
+                .environment(\.surface, liquidGlass ? .glass : .solid)
                 .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange)) { _ in
                     lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
                 }

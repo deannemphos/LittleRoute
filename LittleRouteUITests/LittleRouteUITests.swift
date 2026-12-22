@@ -232,6 +232,34 @@ final class LittleRouteUITests: XCTestCase {
     }
 
     @MainActor
+    func testLiquidGlassSettingSurvivesARelaunch() {
+        let app = launch("--sample-library")
+        func setGlass(_ on: Bool) {
+            let settings = app.buttons["openSettings"]
+            XCTAssertTrue(settings.waitForExistence(timeout: 10))
+            XCTAssertTrue(settings.wait(for: \.isHittable, toEqual: true, timeout: 5))
+            settings.tap()
+            let glass = app.switches["Liquid Glass"].firstMatch
+            XCTAssertTrue(glass.waitForExistence(timeout: 10))
+            if (glass.value as? String == "1") != on {
+                glass.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
+            }
+            expect(glass, value: on ? "1" : "0")
+            app.buttons["Done"].firstMatch.tap()
+            XCTAssertTrue(app.buttons["Play"].wait(for: \.isHittable, toEqual: true, timeout: 5))
+        }
+        setGlass(true)
+        attach(app, "Player in glass")
+        app.terminate()
+        app.launch()
+        app.buttons["openSettings"].tap()
+        expect(app.switches["Liquid Glass"].firstMatch, value: "1")
+        attach(app, "Glass setting")
+        app.buttons["Done"].firstMatch.tap()
+        setGlass(false)
+    }
+
+    @MainActor
     func testDegradedStoreDisablesImportAndExplainsRecovery() {
         let app = launch("--store-unavailable")
         XCTAssertTrue(app.descendants(matching: .any)["libraryStoreWarning"].waitForExistence(timeout: 10))

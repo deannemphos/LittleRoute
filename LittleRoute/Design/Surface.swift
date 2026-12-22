@@ -3,12 +3,13 @@ import SwiftUI
 enum Surface {
     case solid, glass
 
-    /// What every filled control is made of. The Contexts selection panel overrides it.
-    static let standard = Surface.solid
+    /// The Settings switch that picks what every filled control is made of.
+    /// The Contexts selection panel is glass either way.
+    static let glassKey = "liquidGlass"
 }
 
 extension EnvironmentValues {
-    @Entry var surface = Surface.standard
+    @Entry var surface = Surface.solid
     @Entry var effectsEnabled = true
 }
 

@@ -44,8 +44,9 @@ moving opens Favorite, Play next and Delete. The sliders beside search hold
 Favorites, Recent, Albums and sorting. Contexts edits one song, or many at once.
 Opening Contexts from an album starts with its songs selected.
 
-`Surface.standard` (`Design/Surface.swift`) switches every filled control between
-solid and liquid glass. It ships solid; the Contexts selection panel is glass.
+Liquid Glass in Settings switches every filled control between solid, the default,
+and glass (`Design/Surface.swift`). The Contexts selection panel is always glass.
+Reduce Transparency, Low Energy and Low Power Mode keep everything solid.
 
 [Plus Jakarta Sans](https://github.com/google/fonts/tree/main/ofl/plusjakartasans)
 is bundled under the [SIL Open Font License](LittleRoute/PlusJakartaSans-OFL.txt).

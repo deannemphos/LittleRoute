@@ -1,4 +1,5 @@
 import SwiftUI
+import SwiftData
 
 /// The inside of one bubble: its ground fills the screen and its songs float in it.
 struct BubbleScreen: View {
@@ -7,8 +8,8 @@ struct BubbleScreen: View {
     let tagging: SongTagging
     let actions: SongActions
     let onBack: () -> Void
-    @State private var marked: Song.ID?
-    @State private var lastTap: (id: Song.ID, at: Date)?
+    @State private var marked: PersistentIdentifier?
+    @State private var lastTap: (id: PersistentIdentifier, at: Date)?
 
     @Environment(\.dynamicTypeSize) private var typeSize
 
@@ -27,16 +28,8 @@ struct BubbleScreen: View {
                 let width = typeSize.isAccessibilitySize ? available : min(120, (available - 12) / 3)
                 ScrollView {
                     LazyVStack(spacing: 26) {
-                        ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
-                            HStack(alignment: .top, spacing: 6) {
-                                ForEach(Array(row.enumerated()), id: \.element.id) { column, song in
-                                    FloatingSong(song: song, context: context, isMarked: marked == song.id,
-                                                 onTap: { tap(song) }, onRemove: { remove(song) })
-                                        .songMenu(song, actions: actions)
-                                        .frame(width: width)
-                                        .offset(y: Self.drift[(index * 3 + column) % 6])
-                                }
-                            }
+                        ForEach(Array(rows.enumerated()), id: \.offset) { index, songs in
+                            row(songs, index: index, width: width)
                         }
                     }
                     .padding(.horizontal, Space.s)
@@ -54,6 +47,18 @@ struct BubbleScreen: View {
         .accessibilityIdentifier("bubbleScreen")
     }
 
+    private func row(_ songs: [Song], index: Int, width: CGFloat) -> some View {
+        HStack(alignment: .top, spacing: 6) {
+            ForEach(Array(songs.enumerated()), id: \.element.persistentModelID) { column, song in
+                FloatingSong(song: song, context: context, isMarked: marked == song.persistentModelID,
+                             onTap: { tap(song) }, onRemove: { remove(song) })
+                    .songMenu(song, actions: actions)
+                    .frame(width: width)
+                    .offset(y: Self.drift[(index * 3 + column) % 6])
+            }
+        }
+    }
+
     /// Two, then three, then two. One at a time when the names need the width.
     private var rows: [[Song]] {
         guard !typeSize.isAccessibilitySize else { return songs.map { [$0] } }
@@ -68,12 +73,13 @@ struct BubbleScreen: View {
 
     private func tap(_ song: Song) {
         let now = Date()
-        if let lastTap, lastTap.id == song.id, now.timeIntervalSince(lastTap.at) < 0.36 {
-            marked = song.id
+        let id = song.persistentModelID
+        if let lastTap, lastTap.id == id, now.timeIntervalSince(lastTap.at) < 0.36 {
+            marked = id
             self.lastTap = nil
         } else {
-            lastTap = (song.id, now)
-            if marked != song.id { marked = nil }
+            lastTap = (id, now)
+            if marked != id { marked = nil }
         }
     }
 
