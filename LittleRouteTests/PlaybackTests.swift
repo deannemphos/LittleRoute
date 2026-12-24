@@ -449,6 +449,7 @@ struct PlaybackTests {
     @Test func selectionMatchesTheAudioSourceAsWellAsTheFilename() {
         let bundled = song("same")
         let imported = song("same")
+        imported.uuid = UUID()
         imported.isImported = true
         let manager = manager(loading: [bundled, imported])
         defer { stop(manager) }

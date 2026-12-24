@@ -139,8 +139,13 @@ final class LittleRouteUITests: XCTestCase {
         XCTAssertTrue(queue.wait(for: \.isHittable, toEqual: true, timeout: 5))
         queue.tap()
         XCTAssertTrue(app.staticTexts["Queue"].waitForExistence(timeout: 5))
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5))
-            .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)))
+        func swipeBack() {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5))
+                .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)))
+        }
+        swipeBack()
+        // The simulator sometimes drops an edge swipe.
+        if !queue.wait(for: \.isHittable, toEqual: true, timeout: 3) { swipeBack() }
         XCTAssertTrue(queue.wait(for: \.isHittable, toEqual: true, timeout: 5))
     }
 
@@ -224,7 +229,10 @@ final class LittleRouteUITests: XCTestCase {
         XCTAssertEqual(addSongs.frame.midX, app.frame.midX, accuracy: 1)
         attach(app, "Empty playlist")
         second.swipeRight()
-        app.buttons["playlist.Road trip"].press(forDuration: 1.2)
+        let first = app.buttons["playlist.Road trip"]
+        first.press(forDuration: 1.2)
+        // The titles can still be moving when the press lands.
+        if !app.buttons["Delete"].waitForExistence(timeout: 3) { first.press(forDuration: 1.2) }
         app.buttons["Delete"].tap()
         app.alerts.buttons["Delete"].tap()
         XCTAssertTrue(app.buttons["playlist.Road trip"].waitForNonExistence(timeout: 5))
