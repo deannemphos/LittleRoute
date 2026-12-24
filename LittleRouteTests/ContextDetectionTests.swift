@@ -163,6 +163,33 @@ struct ContextClassifierTests {
         #expect(WeatherKitProvider.bucket(.windy) == .clear)
     }
 
+    // MARK: Time of day
+
+    @Test func dayPeriodsFollowTheHour() {
+        for hour in 0..<24 {
+            let expected: ContextClassifier.DayPeriod? =
+                hour >= 22 || hour < 4 ? .lateNight : (5..<10).contains(hour) ? .earlyMorning : nil
+            #expect(ContextClassifier.DayPeriod(hour: hour) == expected)
+        }
+    }
+
+    @Test func timeOfDayLeansGently() {
+        typealias Classifier = ContextClassifier
+        #expect(Classifier.timeMultiplier(for: .nightlife, in: .lateNight) > 1)
+        #expect(Classifier.timeMultiplier(for: .store, in: .lateNight) < 1)
+        #expect(Classifier.timeMultiplier(for: .park, in: .lateNight) < 1)
+        #expect(Classifier.timeMultiplier(for: .nightlife, in: .earlyMorning) < 1)
+        #expect(Classifier.timeMultiplier(for: .restaurant, in: .earlyMorning) > 1)
+        #expect(Classifier.timeMultiplier(for: .park, in: .earlyMorning) > 1)
+        for context in MusicContext.allCases {
+            #expect(Classifier.timeMultiplier(for: context, in: nil) == 1)
+            for period in [Classifier.DayPeriod.lateNight, .earlyMorning] {
+                #expect((0.85...1.15).contains(Classifier.timeMultiplier(for: context, in: period)))
+            }
+        }
+        #expect(Classifier.applyTime(to: [:], period: .lateNight).isEmpty)
+    }
+
     // MARK: Hidden places
 
     @Test func hiddenPlaceMatchesOnlyItself() {
@@ -223,6 +250,14 @@ private final class StubPOIProvider: POIProviding {
         searchCount += 1
         lastRequestedRadius = radius
         completion(searchResult)
+    }
+}
+
+extension Calendar {
+    static func fixed(hoursFromGMT hours: Int, minutes: Int = 0) -> Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: hours * 3_600 + minutes * 60)!
+        return calendar
     }
 }
 
@@ -290,6 +325,7 @@ final class ContextDetectorTests {
         )
         let clock = self.clock
         detector.now = { clock.current }
+        detector.calendar = .fixed(hoursFromGMT: 12) // the stub clock starts at midnight GMT
         activeDetector = detector
         let provider = poiProvider
         let advance: (TimeInterval) -> Void = { interval in

@@ -83,6 +83,7 @@ final class ContextDetector {
     }
 
     @ObservationIgnored var now: () -> Date = Date.init
+    @ObservationIgnored var calendar = Calendar.autoupdatingCurrent
     @ObservationIgnored var onContextChange: ((MusicContext) -> Void)?
     @ObservationIgnored private weak var poiProvider: (any POIProviding)?
     @ObservationIgnored private let weatherProvider: (any WeatherProviding)?
@@ -602,6 +603,17 @@ final class ContextDetector {
         }
     }
 
+    private var dayPeriod: ContextClassifier.DayPeriod? {
+        ContextClassifier.DayPeriod(hour: calendar.component(.hour, from: now()))
+    }
+
+    private func isInCustomPlace(_ location: CLLocation) -> Bool {
+        zones.contains { zone in
+            zone.isCustom && location.distance(from: CLLocation(latitude: zone.coordinate.latitude,
+                                                                longitude: zone.coordinate.longitude)) < zone.radius
+        }
+    }
+
     private func apply(_ location: CLLocation) {
         guard lastProcessedFix.map({ location.timestamp > $0 }) ?? true else { return }
         let newSample = lastSpeedLocation?.timestamp != location.timestamp
@@ -648,11 +660,13 @@ final class ContextDetector {
         lastProcessedFix = location.timestamp
         tickDebt(isMoving: uninterrupted && (speed ?? 0) >= 0.5)
         let weatherDisabled = ContextClassifier.weatherContext(for: latestWeather).map(disabledContexts.contains) ?? false
-        let weatherScores = ContextClassifier.applyWeather(to: baseScores,
+        let timedScores = ContextClassifier.applyTime(to: baseScores,
+                                                      period: isInCustomPlace(location) ? nil : dayPeriod)
+        let weatherScores = ContextClassifier.applyWeather(to: timedScores,
                                                            condition: highSpeed || weatherDisabled ? nil : latestWeather)
         let speedContext: MusicContext? = highSpeed ? (disabledContexts.contains(.driving) ? .traveling : .driving) : nil
         let debtFree: MusicContext = speedContext ?? ContextClassifier.winner(of: weatherScores) ?? .traveling
-        weatherChangedWinner = speedContext == nil && debtFree != ContextClassifier.winner(of: baseScores) ?? .traveling
+        weatherChangedWinner = speedContext == nil && debtFree != ContextClassifier.winner(of: timedScores) ?? .traveling
         contextScores = Dictionary(uniqueKeysWithValues: weatherScores.map { context, score in
             (context, score * ContextClassifier.debtMultiplier(for: varietyEnabled ? debt(for: context) : 0))
         })
@@ -660,7 +674,9 @@ final class ContextDetector {
         lastDebtFreeWinner = debtFree
         musicReason = highSpeed ? "High-speed travel" :
             (varietyEnabled && observed != debtFree ? "Variety" :
-                (debtFree != geographic ? "Weather adjustment" : (geographic == .traveling ? "No nearby place" : "Location")))
+                (weatherChangedWinner ? "Weather adjustment" :
+                    (debtFree != geographic ? "Time of day" :
+                        (geographic == .traveling ? "No nearby place" : "Location"))))
         let modifier = highSpeed || observed != geographic
         let eligible = modifier || (boundaryDistance ?? 0) > max(25, location.horizontalAccuracy)
         process(observation: observed, observationIgnoringDebt: debtFree, evidenceAt: location.timestamp, eligible: eligible)
