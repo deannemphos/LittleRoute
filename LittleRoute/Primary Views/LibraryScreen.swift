@@ -242,7 +242,7 @@ private struct LibraryContent: View {
                 }
             }
         } label: {
-            Icon(.settings)
+            Icon(.filter)
                 .foregroundStyle(Palette.paper.ink)
                 .frame(width: Size.hit, height: Size.hit)
                 .contentShape(Rectangle())
