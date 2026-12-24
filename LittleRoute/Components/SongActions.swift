@@ -10,10 +10,10 @@ final class SongActions {
 
 extension View {
     func songMenu(_ song: Song, actions: SongActions, onOpen: @escaping () -> Void = {},
-                  onRemoveFromPlaylist: (() -> Void)? = nil,
+                  onRemoveFromPlaylist: (() -> Void)? = nil, onRemoveFromQueue: (() -> Void)? = nil,
                   inside bubble: (context: MusicContext, onRemove: () -> Void)? = nil) -> some View {
         modifier(SongMenu(song: song, actions: actions, onOpen: onOpen, onRemoveFromPlaylist: onRemoveFromPlaylist,
-                          bubble: bubble))
+                          onRemoveFromQueue: onRemoveFromQueue, bubble: bubble))
     }
 
     func dialogs(for actions: SongActions) -> some View { modifier(DeletionDialog(actions: actions)) }
@@ -24,6 +24,7 @@ private struct SongMenu: ViewModifier {
     let actions: SongActions
     let onOpen: () -> Void
     let onRemoveFromPlaylist: (() -> Void)?
+    let onRemoveFromQueue: (() -> Void)?
     let bubble: (context: MusicContext, onRemove: () -> Void)?
     private let audio = AudioPlayerManager.shared
     @Environment(\.palette) private var palette
@@ -40,6 +41,9 @@ private struct SongMenu: ViewModifier {
                     .disabled(isCurrent)
                 if let onRemoveFromPlaylist {
                     Button("Remove from playlist", systemImage: "minus.circle", action: onRemoveFromPlaylist)
+                }
+                if let onRemoveFromQueue {
+                    Button("Remove from queue", systemImage: "minus.circle", action: onRemoveFromQueue)
                 }
                 if let bubble {
                     Button("Remove from \(bubble.context.displayName)", systemImage: "minus.circle", action: bubble.onRemove)
@@ -62,6 +66,7 @@ private struct SongMenu: ViewModifier {
                 Button(favoriteTitle, action: toggleFavorite)
                 if !isCurrent { Button("Play next", action: playNext) }
                 if let onRemoveFromPlaylist { Button("Remove from playlist", action: onRemoveFromPlaylist) }
+                if let onRemoveFromQueue { Button("Remove from queue", action: onRemoveFromQueue) }
                 if song.isImported && !audio.isImporting {
                     Button("Delete") { actions.pendingDeletion = song }
                 }

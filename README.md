@@ -46,13 +46,25 @@ to go inside. There, play starts that context and holds it, and double-tapping a
 its long-press menu takes it out. Holding a song without
 moving opens Favorite, Play next and Delete. The funnel beside search holds
 Favorites, Recent, Albums and sorting. Contexts edits one song, or many at once.
+A spark marks contexts suggested from a song's genre, tempo tag and loudness
+(`ContextSuggester.swift`), only for songs with nothing but All. Accept adds each selected
+song's own suggestions; nothing is added before that.
 Opening Contexts from an album starts with its songs selected.
 
 Plus adds songs or creates a playlist. Playlists sit beside the Library title;
 tapping one shows its songs, and the play button makes it the active one and starts the
 music, still following the place. While one is active, contexts choose only from its songs. Playlists play in their own
-order, and albums in track order, so sorting applies to neither. An empty playlist plays the
+order, and albums in track order, so sorting applies to neither.
+Reorder songs in the funnel menu changes a playlist's order. An empty playlist plays the
 whole library. Hold a title to rename or delete it.
+
+In the queue, drag a song by its grip to reorder it, hold it to remove it, or clear what's
+next from the header. These changes last until the queue is built for a new context, or
+until you choose a playlist or a Library song.
+
+Shortcuts and Siri can play a context, hold this place, or follow your location again
+(`Shortcuts.swift`). They work without opening the app, and never ask for permission or
+delete anything.
 
 Six short tips teach this, one at a time, where each thing happens: the pin, the map,
 dragging a song, opening a bubble, taking a song out, and following the place again
@@ -107,8 +119,10 @@ While tracking is active, cached zones refresh after ten minutes even when
 stationary. Refresh Zones shares any search already in progress and waits for
 a fresh location if needed, without bypassing these rules. Switch Now is
 separate and requires a fresh, reliable candidate. Opt-in Variety allows
-time-based rotation but retains confirmation. Weather and speed can
-affect the music without moving geographic polygons. Above 35 mph the context is Driving,
+time-based rotation but retains confirmation. Weather, time of day and speed can
+affect the music without moving geographic polygons. Late
+night and early morning nudge a few contexts by 10%, enough only for close calls and never
+inside a custom place. Above 35 mph the context is Driving,
 which borrows Traveling songs until some are tagged Driving; Traveling is ground with no
 nearby place. The area, modifier reason and edge distance show only in Debug Mode, which
 release builds leave out. The Apple Weather credit shows when weather influences the music.
@@ -130,7 +144,8 @@ edits and newer context changes cancel obsolete fade work. Transitions use
 cancellable fade-out/fade-in by default. Settings also offers immediate
 switching or finishing the current song. Launch restores a matching saved
 position without starting playback. The lock screen shows the song's cover. After a media
-services reset the song returns paused where it was.
+services reset the song returns paused where it was. `PlayQueue` holds the queue rules and
+`LibraryImporter` the file changes; `AudioPlayerManager` plays.
 
 MP3, M4A, AAC, WAV, AIFF and FLAC imports have cancellation, progress and per-file results, serialized updates, staged file
 replacement and save-failure compensation. `ImportSession` publishes them. A
@@ -170,7 +185,8 @@ and covers are cached as thumbnails. Older builds cannot open a V6 store.
 Geometry and transition helpers can also compile without Apple frameworks; that
 does not validate the iOS app. Simulator builds/tests do not establish device
 frame rate, memory, energy, locked-device adaptation, audio interruptions or
-permission behavior. Qualify those on a physical iPhone before release. Weather
+permission behavior. Qualify those on a physical iPhone before release, along with the shortcuts
+from a terminated app and the lock screen. Weather
 requires correctly configured WeatherKit entitlements and connectivity; failure
 does not prove a provisioning fault.
 
@@ -199,6 +215,10 @@ built, so the next closest context takes that ground; disabled weather neither
 scores nor damps outdoor places. Song tags and custom places are kept. Traveling
 is the fallback and cannot be turned off. Towns and Streets have no map signal, so they are
 listed only while a custom place uses them.
+
+Not here, on a place's row or preview in the full map, hides that one MapKit place before the
+zones are built. The Places tab lists hidden places so each can be shown again. They are
+stored as JSON in UserDefaults.
 
 
 ## Development Resources

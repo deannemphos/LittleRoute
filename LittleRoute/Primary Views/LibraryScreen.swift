@@ -239,7 +239,11 @@ private struct LibraryContent: View {
                     Button("Clear history", role: .destructive) { audio.history.clearPlays() }
                         .disabled(plays.isEmpty)
                 }
-            } else if viewed == nil && album == nil {
+            } else if let viewed {
+                Button("Reorder songs", systemImage: "arrow.up.arrow.down") { path.append(.playlistOrder(viewed.id)) }
+                    .disabled(viewed.songIDs.count < 2 || audio.isImporting)
+                    .accessibilityIdentifier("reorderPlaylist")
+            } else if album == nil {
                 Picker("Sort by", selection: $sort) {
                     ForEach(LibrarySort.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                 }
