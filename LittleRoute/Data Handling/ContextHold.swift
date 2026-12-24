@@ -25,10 +25,11 @@ enum ContextHold {
 
     /// Without a match nothing changes, so the current music plays on.
     @MainActor
+    @discardableResult
     static func play(_ context: MusicContext, from playlist: Playlist.ID?, songs library: [Song],
-                     audio: AudioPlayerManager, in defaults: UserDefaults = .standard) {
+                     audio: AudioPlayerManager, in defaults: UserDefaults = .standard) -> Bool {
         let matches = library.filter { $0.isTagged(context) }
-        guard !matches.isEmpty else { return }
+        guard !matches.isEmpty else { return false }
         audio.playlists.activate(playlist)
         if let playlist = audio.playlists.active, playlist.members(of: matches).isEmpty {
             audio.playlists.activate(nil)
@@ -37,5 +38,6 @@ enum ContextHold {
         hold(in: defaults)
         audio.switchContext(to: context, songs: library, fadeDuration: 0)
         if audio.isPaused { audio.musicPlayPause() }
+        return true
     }
 }
