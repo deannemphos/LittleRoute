@@ -190,6 +190,23 @@ struct PlaylistTests {
         #expect(playlists[id]?.members(of: library).map(\.songName) == ["d", "a", "b"])
     }
 
+    @Test func movingASongChangesThePlaylistAndItsQueue() {
+        let manager = manager()
+        defer { manager.reloadQueue(newContext: .all, shuffle: false, songs: []) }
+        let id = manager.playlists.create(named: "Trip")
+        manager.playlists.add(ids("a", "e", "d"), to: id)
+        manager.reloadQueue(newContext: .all, shuffle: false, songs: library)
+        manager.activate(playlist: id, songs: library)
+        #expect(names(manager) == ["a", "e"])
+        manager.editPlaylists(songs: library) { $0.move(ids("a")[0], after: ids("e")[0], in: id) }
+        #expect(manager.playlists[id]?.songIDs == ids("e", "a", "d"))
+        #expect(names(manager) == ["e", "a"])
+        manager.editPlaylists(songs: library) { $0.move(ids("d")[0], after: nil, in: id) }
+        manager.editPlaylists(songs: library) { $0.move(ids("b")[0], after: nil, in: id) }
+        #expect(manager.playlists[id]?.songIDs == ids("d", "e", "a"))
+        #expect(manager.currentSong?.songName == "a")
+    }
+
     @Test func storedSongsPlayInPlaylistOrder() throws {
         let container = try ModelContainer(for: Song.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
         library.forEach(container.mainContext.insert)

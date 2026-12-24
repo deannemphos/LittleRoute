@@ -77,6 +77,16 @@ struct PlaylistStore {
         update(id) { $0.songIDs.removeAll { $0 == songID } }
     }
 
+    /// Moves a song to just after another, or to the front for nil.
+    mutating func move(_ songID: String, after previousID: String?, in id: Playlist.ID) {
+        guard songID != previousID, self[id]?.songIDs.contains(songID) == true else { return }
+        update(id) { playlist in
+            playlist.songIDs.removeAll { $0 == songID }
+            let previous = previousID.flatMap { playlist.songIDs.firstIndex(of: $0) }
+            playlist.songIDs.insert(songID, at: previous.map { $0 + 1 } ?? 0)
+        }
+    }
+
     mutating func delete(_ id: Playlist.ID) {
         all.removeAll { $0.id == id }
         save()
