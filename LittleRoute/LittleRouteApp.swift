@@ -147,15 +147,11 @@ struct LittleRouteApp: App {
                 .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange)) { _ in
                     lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
                 }
-                .onChange(of: adaptationPolicy, initial: true) { previous, current in
+                .onChange(of: adaptationPolicy, initial: true) { _, current in
                     guard !PlaybackCoordinator.isTesting else { return }
                     playbackCoordinator.update(current)
                     if current.enabled && !current.inBackground && current.authorization == .notDetermined {
                         locationHandler.requestLocationAuthorization()
-                    }
-                    if current.enabled && current.backgroundEnabled && current.authorization == .authorizedWhenInUse &&
-                        (!previous.backgroundEnabled || previous.authorization == .notDetermined) {
-                        locationHandler.requestBackgroundAuthorization()
                     }
                 }
                 #if DEBUG

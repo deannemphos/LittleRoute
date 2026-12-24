@@ -11,7 +11,7 @@ enum MusicContext: String, CaseIterable, Sendable {
     case home = "home"
     case work = "work"
     case street = "street"
-    case driving = "driving"
+    case driving = "driving" // moving faster than 35 mph
     case beach = "beach"
     case mountain = "mountain"
     case city = "city"
@@ -19,7 +19,7 @@ enum MusicContext: String, CaseIterable, Sendable {
     case water = "water"
     case rainy = "rainy" // weather
     case snowy = "snowy" // weather
-    case traveling = "traveling" // no known place nearby, or moving faster than 35 mph
+    case traveling = "traveling" // no known place nearby
     case nightlife = "nightlife"
 }
 
