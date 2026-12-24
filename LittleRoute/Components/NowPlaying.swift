@@ -1,7 +1,29 @@
 import SwiftUI
 
+/// The place a finger is holding on the track, or nil when the song runs by itself.
+@Observable
+final class Scrub {
+    static let pointsPerSecond = 4.0
+    var time: TimeInterval?
+
+    /// Real speed on the track, and one step faster for every 44pt the finger leaves it.
+    static func speed(at distance: Double) -> Double {
+        1 + max(0, abs(distance) - Double(Size.hit)) / Double(Size.hit)
+    }
+
+    static func time(_ time: TimeInterval, draggedBy points: Double, distance: Double,
+                     duration: TimeInterval) -> TimeInterval {
+        min(duration, max(0, time - points / pointsPerSecond * speed(at: distance)))
+    }
+
+    static func progress(_ time: TimeInterval, of duration: TimeInterval) -> Double {
+        duration > 0 ? min(1, max(0, time / duration)) : 0
+    }
+}
+
 struct NowPlaying: View {
     let audio: AudioPlayerManager
+    let scrub: Scrub
     let title: String
     let artist: String
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -15,7 +37,7 @@ struct NowPlaying: View {
                 HStack(spacing: 0) { shuffle; names.lineLimit(1); loop }
                     .padding(.horizontal, -Space.gutter)
             }
-            PlaybackProgress(audio: audio)
+            PlaybackProgress(audio: audio, scrub: scrub)
         }
     }
 
@@ -48,12 +70,12 @@ struct SubInk: ViewModifier {
 
 private struct PlaybackProgress: View {
     let audio: AudioPlayerManager
-    @State private var dragged: TimeInterval?
+    let scrub: Scrub
 
     var body: some View {
-        let time = dragged ?? min(audio.currentTime, audio.songLength)
+        let time = scrub.time ?? min(audio.currentTime, audio.songLength)
         VStack(spacing: 0) {
-            Scrubber(time: time, duration: audio.songLength, dragged: $dragged, onSeek: audio.seek)
+            Scrubber(time: time, duration: audio.songLength, scrub: scrub, onSeek: audio.seek)
                 .padding(.horizontal, -Space.margin)
                 .disabled(audio.songLength <= 0)
             HStack(spacing: Space.s) {
@@ -67,7 +89,7 @@ private struct PlaybackProgress: View {
             }
             .frame(minHeight: Size.hit)
         }
-        .onChange(of: audio.currentSong?.songName) { dragged = nil }
+        .onChange(of: audio.currentSong?.songName) { scrub.time = nil }
     }
 
     static func clock(_ time: TimeInterval) -> String {
@@ -79,18 +101,17 @@ private struct PlaybackProgress: View {
 private struct Scrubber: View {
     let time: TimeInterval
     let duration: TimeInterval
-    @Binding var dragged: TimeInterval?
+    let scrub: Scrub
     let onSeek: (TimeInterval) -> Void
 
-    private static let pointsPerSecond: CGFloat = 4
     @Environment(\.palette) private var palette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.effectsEnabled) private var effectsEnabled
-    @State private var dragStart: TimeInterval?
+    @State private var lastDrag: DragGesture.Value?
 
     var body: some View {
-        let past = CGFloat(time) * Self.pointsPerSecond
-        let ahead = CGFloat(max(0, duration - time)) * Self.pointsPerSecond
+        let past = CGFloat(time * Scrub.pointsPerSecond)
+        let ahead = CGFloat(max(0, duration - time) * Scrub.pointsPerSecond)
         Color.clear
             .overlay {
                 ZStack {
@@ -103,7 +124,7 @@ private struct Scrubber: View {
                 .fixedSize()
                 .frame(width: 0)
             }
-            .overlay { Rectangle().fill(palette.accent).frame(width: 5, height: 30) }
+            .overlay { playhead }
             .frame(height: Size.scrubber)
             .clipped()
             .contentShape(Rectangle().inset(by: (Size.scrubber - Size.hit) / 2))
@@ -121,19 +142,30 @@ private struct Scrubber: View {
             }
     }
 
-    private var glides: Bool { dragged == nil && !reduceMotion && effectsEnabled }
+    private var playhead: some View {
+        VStack(spacing: 0) {
+            palette.ink.frame(height: 5)
+            palette.accent
+            palette.ink.frame(height: 5)
+        }
+        .frame(width: 5, height: 30)
+    }
+
+    private var glides: Bool { scrub.time == nil && !reduceMotion && effectsEnabled }
 
     private var drag: some Gesture {
         DragGesture(minimumDistance: 2)
             .onChanged { value in
-                let start = dragStart ?? time
-                dragStart = start
-                dragged = min(duration, max(0, start - value.translation.width / Self.pointsPerSecond))
+                let previous = lastDrag?.startLocation == value.startLocation ? lastDrag : nil
+                let moved = value.translation.width - (previous?.translation.width ?? 0)
+                scrub.time = Scrub.time(scrub.time ?? time, draggedBy: Double(moved),
+                                        distance: Double(value.location.y - Size.scrubber / 2), duration: duration)
+                lastDrag = value
             }
             .onEnded { _ in
-                if let dragged { onSeek(dragged) }
-                dragged = nil
-                dragStart = nil
+                if let time = scrub.time { onSeek(time) }
+                scrub.time = nil
+                lastDrag = nil
             }
     }
 }

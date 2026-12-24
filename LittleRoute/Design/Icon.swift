@@ -3,9 +3,8 @@ import SwiftUI
 /// A control icon. It rests still; each change of `trigger` plays its one move.
 struct Icon: View {
     enum Name: String, CaseIterable {
-        case add, back, check, close, contexts, down, earbuds, library, locate, pause, play, queue
+        case add, back, check, close, contexts, down, earbuds, filter, library, locate, lock, pause, play, queue
         case `repeat`, repeatOne, replace, rewind, search, select, settings, shuffle, skip, speaker, up
-        case filter
     }
 
     let name: Name
@@ -89,8 +88,7 @@ private extension Icon.Name {
         case .skip: [.right]
         case .rewind, .back: [.left]
         case .add, .close: [.quarterTurn]
-        case .filter: [.press]
-        case .play, .pause, .search, .select, .contexts: [.press]
+        case .filter, .play, .pause, .lock, .search, .select, .contexts: [.press]
         case .check, .down, .up, .earbuds, .speaker, .replace, .locate: [.still]
         }
     }

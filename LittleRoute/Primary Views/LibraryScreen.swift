@@ -52,7 +52,6 @@ private struct LibraryContent: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.surface) private var surface
-    @AppStorage("contextLocked") private var contextLocked = false
     @Query private var songs: [Song]
     @State private var viewedID: Playlist.ID?
     @State private var collection = Collection.all
@@ -413,8 +412,7 @@ private struct LibraryContent: View {
 
     private func play(_ song: Song) {
         playTap += 1
-        contextLocked = true
-        Walkthrough.playedByHand()
+        ContextHold.hold()
         audio.playlists.activate(viewed?.id)
         audio.playFromLibrary(song, songs: audio.playable(songs))
     }

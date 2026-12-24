@@ -71,15 +71,10 @@ struct HoldTip: Tip {
     @Parameter static var playedByHand: Bool = false
 
     var title: Text { Text("Staying with your pick") }
-    var message: Text? { Text("The music no longer follows the place.") }
-    var image: Image? { Image("icon-play") }
+    var message: Text? { Text("The music no longer follows the place. Tap the lock to follow it again.") }
+    var image: Image? { Image("icon-lock") }
     var rules: [Rule] {
         #Rule(Self.$playedByHand) { $0 == true }
-    }
-    var actions: [Action] {
-        Action(id: "follow", title: "Follow the place") {
-            UserDefaults.standard.set(false, forKey: "contextLocked")
-        }
     }
 }
 
@@ -167,17 +162,6 @@ private struct RouteTip: View {
                 }
                 if let message = configuration.message {
                     message.type(.sub).modifier(SubInk())
-                }
-                ForEach(configuration.actions) { action in
-                    Button(action: action.handler) {
-                        action.label().type(.label)
-                            .foregroundStyle(palette.ground)
-                            .padding(.horizontal, Space.margin)
-                            .frame(minHeight: Size.hit)
-                            .background(palette.ink, in: Capsule())
-                    }
-                    .buttonStyle(PlayerButtonStyle())
-                    .padding(.top, Space.s)
                 }
             }
             .multilineTextAlignment(.leading)

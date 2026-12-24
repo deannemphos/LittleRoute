@@ -10,8 +10,10 @@ final class SongActions {
 
 extension View {
     func songMenu(_ song: Song, actions: SongActions, onOpen: @escaping () -> Void = {},
-                  onRemoveFromPlaylist: (() -> Void)? = nil) -> some View {
-        modifier(SongMenu(song: song, actions: actions, onOpen: onOpen, onRemoveFromPlaylist: onRemoveFromPlaylist))
+                  onRemoveFromPlaylist: (() -> Void)? = nil,
+                  inside bubble: (context: MusicContext, onRemove: () -> Void)? = nil) -> some View {
+        modifier(SongMenu(song: song, actions: actions, onOpen: onOpen, onRemoveFromPlaylist: onRemoveFromPlaylist,
+                          bubble: bubble))
     }
 
     func dialogs(for actions: SongActions) -> some View { modifier(DeletionDialog(actions: actions)) }
@@ -22,8 +24,8 @@ private struct SongMenu: ViewModifier {
     let actions: SongActions
     let onOpen: () -> Void
     let onRemoveFromPlaylist: (() -> Void)?
+    let bubble: (context: MusicContext, onRemove: () -> Void)?
     private let audio = AudioPlayerManager.shared
-    @AppStorage("contextLocked") private var contextLocked = false
     @Environment(\.palette) private var palette
 
     private var isFavorite: Bool { audio.history.favorites.contains(song.listeningID) }
@@ -38,6 +40,10 @@ private struct SongMenu: ViewModifier {
                     .disabled(isCurrent)
                 if let onRemoveFromPlaylist {
                     Button("Remove from playlist", systemImage: "minus.circle", action: onRemoveFromPlaylist)
+                }
+                if let bubble {
+                    Button("Remove from \(bubble.context.displayName)", systemImage: "minus.circle", action: bubble.onRemove)
+                        .disabled(audio.isImporting)
                 }
                 if song.isImported {
                     Button("Delete", systemImage: "trash", role: .destructive) { actions.pendingDeletion = song }
@@ -65,8 +71,7 @@ private struct SongMenu: ViewModifier {
     private func toggleFavorite() { audio.history.toggleFavorite(song.listeningID) }
 
     private func playNext() {
-        contextLocked = true
-        Walkthrough.playedByHand()
+        ContextHold.hold()
         audio.playNext(song)
     }
 }

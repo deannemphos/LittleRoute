@@ -7,6 +7,8 @@ struct PlayerScreen<Disc: View, Deck: View>: View {
     /// The character in the corner, or nil when the disc already shows it.
     let pose: Character.Pose?
     var onSettings: (() -> Void)?
+    /// Set only while the context is held.
+    var onRelease: (() -> Void)?
     @ViewBuilder let disc: Disc
     /// Receives the height for control squares, or nil when they can be true squares.
     @ViewBuilder let deck: (CGFloat?) -> Deck
@@ -15,11 +17,23 @@ struct PlayerScreen<Disc: View, Deck: View>: View {
 
     var body: some View {
         let palette = context.palette
+        let corner = typeSize.isAccessibilitySize
+            ? AnyLayout(HStackLayout(alignment: .top, spacing: Space.s))
+            : AnyLayout(VStackLayout(alignment: .leading, spacing: Space.s))
         VStack(spacing: 0) {
             ZStack(alignment: .top) {
                 disc.padding(.top, Space.xs)
                 HStack(alignment: .top) {
-                    if let pose { Character(pose: pose) }
+                    corner {
+                        if let pose { Character(pose: pose) }
+                        if let onRelease {
+                            IconButton(icon: .lock, label: "Held in \(context.displayName)", filled: true, action: onRelease)
+                                .accessibilityHint("Follow my location")
+                                .accessibilityIdentifier("releaseHold")
+                                .transition(.opacity)
+                        }
+                    }
+                    .animation(reduceMotion ? nil : Motion.context, value: onRelease == nil)
                     Spacer()
                     if let onSettings {
                         IconButton(icon: .settings, label: "Settings", action: onSettings)
