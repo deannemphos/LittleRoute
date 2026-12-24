@@ -1,6 +1,7 @@
 import SwiftUI
 import SwiftData
 import MapKit
+import WeatherKit
 
 /// The full map: zones, nearby places, why this music is playing, and the lock.
 struct MapScreen: View {
@@ -10,7 +11,7 @@ struct MapScreen: View {
     @Environment(LocationHandler.self) private var location
     @Environment(\.modelStoreHealth) private var storeHealth
     @AppStorage("adaptationEnabled") private var adaptationEnabled = false
-    @AppStorage("contextLocked") private var contextLocked = false
+    @AppStorage(ContextHold.key) private var contextLocked = false
     @AppStorage(DebugMode.enabledKey) private var debugMode = false
     @AppStorage(DebugMode.contextKey) private var debugContext = ""
     @State private var preview: SongPreview.Subject?
@@ -118,10 +119,11 @@ private struct MapStatus: View {
     let location: LocationHandler
     let detecting: Bool
     @AppStorage("adaptationEnabled") private var adaptationEnabled = false
-    @AppStorage("contextLocked") private var contextLocked = false
+    @AppStorage(ContextHold.key) private var contextLocked = false
     @AppStorage(DebugMode.enabledKey) private var debugMode = false
     @AppStorage(DebugMode.contextKey) private var debugContext = ""
     @Environment(\.openURL) private var openURL
+    @State private var weatherCredit: WeatherAttribution?
 
     var body: some View {
         let context = audio.currentContext
@@ -133,6 +135,7 @@ private struct MapStatus: View {
             if detecting {
                 ForEach(details, id: \.self) { Text($0).type(.sub).modifier(SubInk()) }
             }
+            if let weatherCredit, detector.weatherInfluencesMusic { WeatherCredit(attribution: weatherCredit) }
             if let candidate = detector.candidateContext, detecting {
                 TextButton(title: "Switch to \(candidate.displayName) now", action: detector.switchNow)
                     .disabled(!detector.canSwitchNow)
@@ -147,6 +150,10 @@ private struct MapStatus: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .task(id: detector.weatherInfluencesMusic) {
+            guard detector.weatherInfluencesMusic, weatherCredit == nil else { return }
+            weatherCredit = await WeatherKitProvider.attribution()
+        }
     }
 
     private var status: String {
@@ -167,12 +174,37 @@ private struct MapStatus: View {
 
     private var details: [String] {
         var lines: [String] = []
-        if let area = detector.geographicContext, area != audio.currentContext { lines.append("Area: \(area.displayName)") }
-        if detector.musicReason != "Location" { lines.append("Influence: \(detector.musicReason)") }
-        if let distance = detector.boundaryDistance { lines.append("Edge: about \(Int(distance)) m away") }
+        if DebugMode.showsDetails {
+            if let area = detector.geographicContext, area != audio.currentContext { lines.append("Area: \(area.displayName)") }
+            if detector.musicReason != "Location" { lines.append("Influence: \(detector.musicReason)") }
+            if let distance = detector.boundaryDistance { lines.append("Edge: about \(Int(distance)) m away") }
+        }
         if let weather = detector.weatherStatus { lines.append(weather) }
         if let error = detector.searchError { lines.append(error) }
         return lines
+    }
+}
+
+/// The mark and legal link WeatherKit requires. Nothing shows until the mark has loaded.
+private struct WeatherCredit: View {
+    let attribution: WeatherAttribution
+    @Environment(\.palette) private var palette
+    @ScaledMetric(relativeTo: .subheadline) private var height: CGFloat = 14
+
+    var body: some View {
+        AsyncImage(url: palette.isDark ? attribution.combinedMarkDarkURL : attribution.combinedMarkLightURL) { phase in
+            if let mark = phase.image {
+                Link(destination: attribution.legalPageURL) {
+                    HStack(spacing: Space.s) {
+                        mark.resizable().scaledToFit().frame(height: height)
+                        Text("Data sources").type(.sub).modifier(SubInk())
+                    }
+                    .frame(minHeight: Size.hit)
+                    .contentShape(Rectangle())
+                }
+                .accessibilityLabel("\(attribution.serviceName), data sources")
+            }
+        }
     }
 }
 
@@ -330,7 +362,8 @@ struct SongPreview: View {
 
     var body: some View {
         let songs = AudioPlayerManager.shared.playable(songs)
-        let matches = songs.filter { $0.isTagged(context) }
+        let source = PlaybackCoordinator.musicContext(for: context, in: songs)
+        let matches = songs.filter { $0.isTagged(source) }
         let usesAll = matches.isEmpty && context != .all
         let shown = usesAll ? songs.filter { $0.isTagged(.all) } : matches
         let palette = context.palette
@@ -350,7 +383,9 @@ struct SongPreview: View {
                     } else if shown.isEmpty {
                         Text(usesAll ? "No songs here, or in All." : "No songs here.").type(.body)
                     } else {
-                        if usesAll { Text("No songs here, so All plays.").type(.body) }
+                        if usesAll || source != context {
+                            Text("No songs here, so \(usesAll ? "All" : source.displayName) plays.").type(.body)
+                        }
                         ForEach(shown) { song in
                             HStack(spacing: Space.m) {
                                 Cover(song: song, size: Size.hit)

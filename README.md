@@ -22,7 +22,8 @@ xcodebuild test -project LittleRoute.xcodeproj -scheme LittleRoute \
 ```
 
 The iOS Build and Test workflow selects an available iPhone by UDID and uploads
-its test result bundle. Device checks are still required for background
+its test result bundle. The launch performance test runs in the Nightly Performance
+workflow instead, which can also be started by hand. Device checks are still required for background
 location/audio, permissions, interruptions, and energy use. If the persistent
 library cannot be opened, the app leaves it intact and disables import/editing
 instead of accepting changes into a temporary store.
@@ -36,24 +37,30 @@ icons and palettes come from `storageKey`.
 
 The map sits on the spinning cover, with the character at its centre and an icon in each
 zone that has room; tap it for the full map. Before location is
-allowed a pin takes its place and asks. The track slides under a fixed playhead.
+allowed a pin takes its place and asks. The track slides under a fixed playhead; drag it to
+seek, faster the further the finger moves away. The cover's rim shows the whole song.
 The row under it names the playback device and opens the system route picker.
 
 In Library, hold a song and drag it to a bubble to add that context. Tap a bubble
-to go inside, and double-tap a song there to take it out. Holding a song without
-moving opens Favorite, Play next and Delete. The sliders beside search hold
+to go inside. There, play starts that context and holds it, and double-tapping a song or
+its long-press menu takes it out. Holding a song without
+moving opens Favorite, Play next and Delete. The funnel beside search holds
 Favorites, Recent, Albums and sorting. Contexts edits one song, or many at once.
 Opening Contexts from an album starts with its songs selected.
 
 Plus adds songs or creates a playlist. Playlists sit beside the Library title;
-tapping one shows its songs, and the play button makes it the active one without
-starting or pausing the music. While one is active, contexts choose only from its songs. An empty playlist plays the
+tapping one shows its songs, and the play button makes it the active one and starts the
+music, still following the place. While one is active, contexts choose only from its songs. An empty playlist plays the
 whole library. Hold a title to rename or delete it.
 
 Six short tips teach this, one at a time, where each thing happens: the pin, the map,
 dragging a song, opening a bubble, taking a song out, and following the place again
 after a song played by hand holds the music (`Components/Walkthrough.swift`). Doing
 the thing ends its tip. Show Tips Again in Settings brings them back at the next launch.
+
+Library, Contexts, import results, the song picker and Settings are on paper, light or
+dark with the system (`Design/SystemAppearance.swift`). The loading screen appears only
+when the library is slow to open.
 
 Liquid Glass in Settings switches every filled control between solid, the default,
 and glass (`Design/Surface.swift`). The Contexts selection panel is always glass.
@@ -83,7 +90,9 @@ checked outside a 20 m boundary-ambiguity band.
 Settings. Manual selection locks the context until you unlock it. Tracking
 stops while locked or without music. After a minute paused outside the map,
 settings or context details, tracking sleeps until needed. Background tracking
-requires active playback, Always access and an explicit opt-in.
+needs an opt-in and active playback. While Using access continues tracking that began in
+the foreground, with a minute's grace when paused; Always is optional and also lets it
+start from the lock screen.
 
 **Stable mode is the default.** Crossing an outline does not immediately change
 music. Automatic changes require:
@@ -97,35 +106,38 @@ While tracking is active, cached zones refresh after ten minutes even when
 stationary. Refresh Zones shares any search already in progress and waits for
 a fresh location if needed, without bypassing these rules. Switch Now is
 separate and requires a fresh, reliable candidate. Opt-in Variety allows
-time-based rotation but retains confirmation. Weather and high-speed travel can
-affect the music without moving geographic polygons; the status distinguishes
-the geographic area, music context, and modifier reason.
+time-based rotation but retains confirmation. Weather and speed can
+affect the music without moving geographic polygons. Above 35 mph the context is Driving,
+which borrows Traveling songs until some are tagged Driving; Traveling is ground with no
+nearby place. The area, modifier reason and edge distance show only in Debug Mode, which
+release builds leave out. The Apple Weather credit shows when weather influences the music.
 
 The full map shows the zones, nearby places as a list, why this music is playing,
 and the context lock. Every context has its own fine dither (`ZoneTexture.swift`) on
 both maps, so zones differ by more than color. Queue access and manual playback
-remain available when location is denied. Background adaptation requests its
-permission upgrade separately. Low-quality or unavailable evidence keeps the
+remain available when location is denied. Low-quality or unavailable evidence keeps the
 last confirmed music rather than guessing a new context.
 
 ## Playback and library
 
-Context queues contain exact tagged matches. When there are none, songs tagged
-All are used; All is not a universal tag. An automatic
+Context queues start with exact tagged matches; with fewer than five, songs tagged All
+follow. When there are none, songs tagged All are used; All is not a universal tag. Play
+next songs come first and survive queue changes until played. An automatic
 switch with neither keeps the surviving tracks in the previous playable queue.
 A current eligible song keeps its player and playhead. Transport, seek, library
 edits and newer context changes cancel obsolete fade work. Transitions use
 cancellable fade-out/fade-in by default. Settings also offers immediate
 switching or finishing the current song. Launch restores a matching saved
-position without starting playback.
+position without starting playback. The lock screen shows the song's cover. After a media
+services reset the song returns paused where it was.
 
 MP3 imports have cancellation, progress and per-file results, serialized updates, staged file
 replacement and save-failure compensation. `ImportSession` publishes them. A skipped duplicate
 can replace the library's copy from the results, keeping its contexts. Library deletion requires confirmation.
 Search and title/artist sorting do not filter the playback library.
 
-Tap a song to play it; that locks the context until you unlock it in Settings or
-the full map. Rewind restarts a song after its first three seconds. Recent keeps the last 50 plays locally and can be cleared. Shuffle defers
+Tap a song to play it; that holds the context, even after a relaunch, until you press the
+lock on the player or unlock it in Settings or the full map (`ContextHold.swift`). Rewind restarts a song after its first three seconds. Recent keeps the last 50 plays locally and can be cleared. Shuffle defers
 recently played tracks. Use Songs by context on the map to check matches
 without changing the queue.
 
@@ -154,7 +166,7 @@ permission behavior. Qualify those on a physical iPhone before release. Weather
 requires correctly configured WeatherKit entitlements and connectivity; failure
 does not prove a provisioning fault.
 
-General playlists, streaming and dual-player crossfade remain deferred.
+Streaming and dual-player crossfade remain deferred.
 
 ## Equalizer and custom places
 
@@ -177,7 +189,8 @@ Active Contexts, under Automatic Playback in Settings, turns contexts off. A
 disabled context's places and custom places are dropped before the zones are
 built, so the next closest context takes that ground; disabled weather neither
 scores nor damps outdoor places. Song tags and custom places are kept. Traveling
-is the fallback and cannot be turned off.
+is the fallback and cannot be turned off. Towns and Streets have no map signal, so they are
+listed only while a custom place uses them.
 
 
 ## Development Resources

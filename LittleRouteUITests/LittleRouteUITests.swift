@@ -195,6 +195,7 @@ final class LittleRouteUITests: XCTestCase {
         app.buttons["Back"].firstMatch.tap()
         let queue = app.buttons["openQueue"]
         XCTAssertTrue(queue.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertTrue(app.buttons["Pause"].exists)
         queue.tap()
         XCTAssertTrue(app.buttons["Gravel, Otto Ganz"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["Tidewater Radio, Marrow Coast"].exists)

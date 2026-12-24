@@ -1,5 +1,6 @@
 import SwiftUI
 import SwiftData
+import os
 
 // Whether the library is saved to disk or only held in memory.
 enum ModelStoreHealth {
@@ -32,7 +33,7 @@ struct LittleRouteApp: App {
     @Environment(\.scenePhase) private var scenePhase
     @AppStorage("adaptationEnabled") private var adaptationEnabled = false
     @AppStorage("backgroundAdaptationEnabled") private var backgroundAdaptationEnabled = false
-    @AppStorage("contextLocked") private var contextLocked = false
+    @AppStorage(ContextHold.key) private var contextLocked = false
     @AppStorage("lowEnergy") private var lowEnergy = false
     @AppStorage(Surface.glassKey) private var liquidGlass = false
     @AppStorage("zoneDwell") private var dwell = 30.0
@@ -56,6 +57,7 @@ struct LittleRouteApp: App {
     let storeHealth: ModelStoreHealth
 
     init() {
+        SystemAppearance.start()
         PaperBars.install()
         Walkthrough.start()
         let (container, health) = Self.makeModelContainer()
@@ -109,7 +111,8 @@ struct LittleRouteApp: App {
                                                configurations: [onDisk])
             return (container, .onDisk)
         } catch {
-            print("Could not open the on-disk model store, falling back to memory: \(error)")
+            let failure = error as NSError
+            Log.library.error("Could not open the on-disk model store, falling back to memory: \(failure.domain, privacy: .public) \(failure.code, privacy: .public) \(String(describing: error), privacy: .private)")
 
             do {
                 // An in-memory store starts empty, so it needs no migration.
@@ -144,15 +147,11 @@ struct LittleRouteApp: App {
                 .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange)) { _ in
                     lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
                 }
-                .onChange(of: adaptationPolicy, initial: true) { previous, current in
+                .onChange(of: adaptationPolicy, initial: true) { _, current in
                     guard !PlaybackCoordinator.isTesting else { return }
                     playbackCoordinator.update(current)
                     if current.enabled && !current.inBackground && current.authorization == .notDetermined {
                         locationHandler.requestLocationAuthorization()
-                    }
-                    if current.enabled && current.backgroundEnabled && current.authorization == .authorizedWhenInUse &&
-                        (!previous.backgroundEnabled || previous.authorization == .notDetermined) {
-                        locationHandler.requestBackgroundAuthorization()
                     }
                 }
                 #if DEBUG

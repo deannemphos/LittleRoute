@@ -5,6 +5,7 @@ struct SongRow: View {
     var isCurrent = false
     var isPlaying = false
     var showsContexts = false
+    @Environment(\.palette) private var palette
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
@@ -14,7 +15,7 @@ struct SongRow: View {
             if showsContexts && !typeSize.isAccessibilitySize {
                 HStack(spacing: -3) {
                     ForEach(song.taggedContexts.prefix(5), id: \.self) { context in
-                        Circle().fill(context.palette.ground).frame(width: 12, height: 12)
+                        Circle().fill(context.palette[keyPath: context.palette.fill(on: palette)]).frame(width: 12, height: 12)
                     }
                 }
             }

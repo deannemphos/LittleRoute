@@ -54,6 +54,8 @@ final class LocationHandler: NSObject, @preconcurrency CLLocationManagerDelegate
         if manager.allowsBackgroundLocationUpdates != background {
             manager.allowsBackgroundLocationUpdates = background
         }
+        // Without Always, updates that pause in the background never resume.
+        manager.pausesLocationUpdatesAutomatically = manager.authorizationStatus == .authorizedAlways
         guard !updating else { return }
         updating = true
         manager.startUpdatingLocation()
