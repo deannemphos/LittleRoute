@@ -197,11 +197,11 @@ struct PlaybackCoordinatorTests {
         try add("road-trip", .traveling)
         reapply()
         #expect(audio.currentContext == .traveling)
-        #expect(audio.songQueue.map(\.songName) == ["road-trip"])
+        #expect(audio.songQueue.map(\.songName) == ["road-trip", "anywhere"])
         try add("motorway", .driving)
         reapply()
         #expect(audio.currentContext == .driving)
-        #expect(audio.songQueue.map(\.songName) == ["motorway"])
+        #expect(audio.songQueue.map(\.songName) == ["motorway", "anywhere"])
         detector.stop()
     }
 

@@ -31,7 +31,7 @@ struct ContextHoldTests {
         try await withPlayer { audio, defaults in
             ContextHold.play(.beach, from: nil, songs: library, audio: audio, in: defaults)
             #expect(audio.currentContext == .beach)
-            #expect(audio.songQueue.map(\.songName) == ["sand", "waves"])
+            #expect(audio.songQueue.map(\.songName) == ["sand", "waves", "everywhere"])
             #expect(!audio.isPaused)
             #expect(defaults.bool(forKey: ContextHold.key))
             #expect(ContextHold.remembered(in: defaults) == .beach)
@@ -72,7 +72,7 @@ struct ContextHoldTests {
             #expect(audio.songQueue.map(\.songName) == ["waves"])
             #expect(audio.playlists.active?.id == id)
             ContextHold.play(.park, from: id, songs: library, audio: audio, in: defaults)
-            #expect(audio.songQueue.map(\.songName) == ["grass"])
+            #expect(audio.songQueue.map(\.songName) == ["grass", "everywhere"])
             #expect(audio.playlists.active == nil)
         }
     }
@@ -82,7 +82,7 @@ struct ContextHoldTests {
             audio.playFromLibrary(library[3], songs: library)
             #expect(audio.songQueue.count == 4)
             ContextHold.play(.park, from: nil, songs: library, audio: audio, in: defaults)
-            #expect(audio.songQueue.map(\.songName) == ["grass"])
+            #expect(audio.songQueue.map(\.songName) == ["grass", "everywhere"])
             #expect(!audio.isPaused)
         }
     }
