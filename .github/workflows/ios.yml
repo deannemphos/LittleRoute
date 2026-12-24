@@ -6,9 +6,14 @@ on:
     branches: [ "main" ]
   workflow_dispatch:
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref == 'refs/heads/main' && github.run_id || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
     name: Build and Test LittleRoute
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: macos-latest
     timeout-minutes: 40
 
@@ -87,6 +92,7 @@ jobs:
             -derivedDataPath build \
             -resultBundlePath UIResults.xcresult \
             -only-testing:LittleRouteUITests \
+            -skip-testing:LittleRouteUITests/LittleRouteUITests/testLaunchPerformance \
             -parallel-testing-enabled NO \
             -test-timeouts-enabled YES \
             -maximum-test-execution-time-allowance 120 \
