@@ -5,6 +5,7 @@ import SwiftData
 struct BubbleScreen: View {
     let context: MusicContext
     let songs: [Song]
+    let playlistID: Playlist.ID?
     let tagging: SongTagging
     let actions: SongActions
     let onBack: () -> Void
@@ -91,7 +92,7 @@ struct BubbleScreen: View {
 
     private func play() {
         plays += 1
-        ContextHold.play(context, songs: library, audio: audio)
+        ContextHold.play(context, from: playlistID, songs: library, audio: audio)
     }
 
     private func tap(_ song: Song) {

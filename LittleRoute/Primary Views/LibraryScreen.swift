@@ -120,6 +120,7 @@ private struct LibraryContent: View {
         .overlay {
             if let bubble {
                 BubbleScreen(context: bubble.context, songs: imported.filter { $0.isTagged(bubble.context) },
+                             playlistID: playlist?.id,
                              tagging: tagging, actions: actions, onBack: closeBubble)
                     .transition(reduceMotion ? .identity : .bubble(from: bubble.origin, radius: bubble.radius))
             }

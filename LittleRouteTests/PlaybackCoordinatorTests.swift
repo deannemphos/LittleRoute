@@ -53,6 +53,28 @@ struct PlaybackCoordinatorTests {
         detector.stop()
     }
 
+    @Test func aHeldContextReturnsAfterRelaunch() throws {
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let schema = Schema(versionedSchema: SongSchemaV5.self)
+        let container = try ModelContainer(for: schema,
+            configurations: [ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)])
+        container.mainContext.insert(Song(title: "Sand", songName: "sand", artist: "Test",
+                                          locations: ["beach"], populationMin: 0, populationMax: 1))
+        try container.mainContext.save()
+        ContextHold.remember(.beach, in: defaults)
+        for locked in [true, false] {
+            let provider = Provider()
+            let audio = AudioPlayerManager(managesSystemAudio: false)
+            let detector = ContextDetector(poiProvider: provider, initialContext: .park, store: Store(), weatherProvider: nil)
+            let coordinator = PlaybackCoordinator(detector: detector, audio: audio, modelContext: container.mainContext,
+                                                  storeHealth: .onDisk, defaults: defaults)
+            coordinator.update(AdaptationPolicy(enabled: true, locked: locked))
+            #expect(audio.currentContext == (locked ? .beach : .park))
+        }
+    }
+
     @Test func degradedStoreDoesNotSeedOrStartPlayback() throws {
         let schema = Schema(versionedSchema: SongSchemaV5.self)
         let container = try ModelContainer(for: schema,

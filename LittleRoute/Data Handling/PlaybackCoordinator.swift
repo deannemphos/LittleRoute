@@ -8,6 +8,14 @@ enum DebugMode {
     static let enabledKey = "debugMode"
     static let contextKey = "debugContext"
 
+    static var showsDetails: Bool {
+        #if DEBUG
+        return UserDefaults.standard.bool(forKey: enabledKey)
+        #else
+        return false
+        #endif
+    }
+
     static func forcedContext(enabled: Bool, key: String) -> MusicContext? {
         #if DEBUG
         return enabled ? MusicContext(storageKey: key) : nil
@@ -66,26 +74,31 @@ final class PlaybackCoordinator {
     private var adapting = false
     private var needsConfirmedQueue = true
     private let pauseGrace: Duration
+    private let defaults: UserDefaults
     private var recentlyPlaying = false
     private var pauseTask: Task<Void, Never>?
 
     init(detector: ContextDetector, audio: AudioPlayerManager, location: LocationHandler? = nil,
-         modelContext: ModelContext, storeHealth: ModelStoreHealth, pauseGrace: Duration = .seconds(60)) {
+         modelContext: ModelContext, storeHealth: ModelStoreHealth, pauseGrace: Duration = .seconds(60),
+         defaults: UserDefaults = .standard) {
         self.detector = detector
         self.audio = audio
         self.location = location
         self.modelContext = modelContext
         self.storeHealth = storeHealth
         self.pauseGrace = pauseGrace
+        self.defaults = defaults
     }
 
     func update(_ policy: AdaptationPolicy) {
         let previouslyForced = self.policy.forced
+        let previouslyLocked = self.policy.locked
         self.policy = policy
         guard !storeHealth.isDegraded else { return }
         detector.setDwell(policy.dwell)
         if !policy.enabled || policy.locked { needsConfirmedQueue = true }
         if started {
+            if policy.locked, !previouslyLocked { ContextHold.remember(audio.currentContext, in: defaults) }
             reconcile()
             if policy.forced != previouslyForced {
                 apply(policy.forced ?? detector.confirmedContext)
@@ -98,7 +111,8 @@ final class PlaybackCoordinator {
         do {
             var songs = try modelContext.fetch(FetchDescriptor<Song>())
             if songs.isEmpty { songs = audio.loadSongsFromBundle(modelContext: modelContext) }
-            let context = policy.forced ?? Self.musicContext(for: detector.confirmedContext, in: audio.playable(songs))
+            let held = policy.locked ? ContextHold.remembered(in: defaults) : nil
+            let context = policy.forced ?? held ?? Self.musicContext(for: detector.confirmedContext, in: audio.playable(songs))
             audio.reloadQueue(newContext: context, shuffle: audio.isShuffled, songs: songs)
         } catch {
             audio.reportPlaybackError("Your music library could not be read. Please reopen LittleRoute to retry.")

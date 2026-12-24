@@ -11,7 +11,7 @@ struct MapScreen: View {
     @Environment(LocationHandler.self) private var location
     @Environment(\.modelStoreHealth) private var storeHealth
     @AppStorage("adaptationEnabled") private var adaptationEnabled = false
-    @AppStorage("contextLocked") private var contextLocked = false
+    @AppStorage(ContextHold.key) private var contextLocked = false
     @AppStorage(DebugMode.enabledKey) private var debugMode = false
     @AppStorage(DebugMode.contextKey) private var debugContext = ""
     @State private var preview: SongPreview.Subject?
@@ -119,7 +119,7 @@ private struct MapStatus: View {
     let location: LocationHandler
     let detecting: Bool
     @AppStorage("adaptationEnabled") private var adaptationEnabled = false
-    @AppStorage("contextLocked") private var contextLocked = false
+    @AppStorage(ContextHold.key) private var contextLocked = false
     @AppStorage(DebugMode.enabledKey) private var debugMode = false
     @AppStorage(DebugMode.contextKey) private var debugContext = ""
     @Environment(\.openURL) private var openURL
@@ -174,7 +174,7 @@ private struct MapStatus: View {
 
     private var details: [String] {
         var lines: [String] = []
-        if debugMode {
+        if DebugMode.showsDetails {
             if let area = detector.geographicContext, area != audio.currentContext { lines.append("Area: \(area.displayName)") }
             if detector.musicReason != "Location" { lines.append("Influence: \(detector.musicReason)") }
             if let distance = detector.boundaryDistance { lines.append("Edge: about \(Int(distance)) m away") }

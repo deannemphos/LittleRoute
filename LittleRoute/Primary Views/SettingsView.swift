@@ -28,7 +28,7 @@ private struct PlaybackSettingsView: View {
     @AppStorage(Surface.glassKey) private var liquidGlass = false
     @AppStorage("zoneDwell") private var dwell = 30.0
     @AppStorage("musicTransition") private var transition = MusicTransition.fade
-    @AppStorage("contextLocked") private var contextLocked = false
+    @AppStorage(ContextHold.key) private var contextLocked = false
     @AppStorage("askedForAlwaysLocation") private var askedForAlways = false
     @Environment(\.openURL) private var openURL
     @AppStorage(Walkthrough.replayKey) private var replaysTips = false

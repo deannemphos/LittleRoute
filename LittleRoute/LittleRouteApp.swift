@@ -33,7 +33,7 @@ struct LittleRouteApp: App {
     @Environment(\.scenePhase) private var scenePhase
     @AppStorage("adaptationEnabled") private var adaptationEnabled = false
     @AppStorage("backgroundAdaptationEnabled") private var backgroundAdaptationEnabled = false
-    @AppStorage("contextLocked") private var contextLocked = false
+    @AppStorage(ContextHold.key) private var contextLocked = false
     @AppStorage("lowEnergy") private var lowEnergy = false
     @AppStorage(Surface.glassKey) private var liquidGlass = false
     @AppStorage("zoneDwell") private var dwell = 30.0
