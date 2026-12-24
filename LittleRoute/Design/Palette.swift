@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// One hue in five steps, plus ink and a single accent. Values come from the design tokens.
-struct Palette: Equatable {
+struct Palette: Equatable, Sendable {
     let ground: Color
     let tone: Color
     let art: Color
@@ -25,7 +25,15 @@ struct Palette: Equatable {
 
     var colorScheme: ColorScheme { isDark ? .dark : .light }
 
-    static let paper = Palette(ground: 0xF6F6F3, tone: 0xE3E3E0, art: 0xFFFFFF, shade: 0xC7C7C5, sub: 0x515151, accent: 0xFF4FBF)
+    /// The step that shows this palette's place on `surroundings`. Dark grounds sink into night paper.
+    func fill(on surroundings: Palette) -> KeyPath<Palette, Color> {
+        isDark && surroundings == .paperNight ? \.art : \.ground
+    }
+
+    /// The paper screens follow the system's appearance; everything else follows the place.
+    @MainActor static var paper: Palette { SystemAppearance.shared.isDark ? .paperNight : .paperDay }
+    static let paperDay = Palette(ground: 0xF6F6F3, tone: 0xE3E3E0, art: 0xFFFFFF, shade: 0xC7C7C5, sub: 0x515151, accent: 0xFF4FBF)
+    static let paperNight = Palette(ground: 0x17171A, tone: 0x2A2A2E, art: 0x232327, shade: 0x45454A, sub: 0xC9C9C6, accent: 0xFF4FBF, dark: true)
     static let all = Palette(ground: 0xD9D8D2, tone: 0xC8C8C2, art: 0xFBFAF6, shade: 0xB9B7AE, sub: 0x525251, accent: 0xFF4FBF)
     static let gym = Palette(ground: 0xFF8A3D, tone: 0xEB8039, art: 0xFFD2A8, shade: 0xF06A1E, sub: 0x4A2B18, accent: 0xFFF04D)
     static let restaurant = Palette(ground: 0xFF8377, tone: 0xEB796E, art: 0xFFD8CC, shade: 0xF0594E, sub: 0x472826, accent: 0xFFE14D)
@@ -57,7 +65,7 @@ extension Color {
 }
 
 extension EnvironmentValues {
-    @Entry var palette = Palette.paper
+    @Entry var palette = Palette.paperDay
 }
 
 extension MusicContext {
