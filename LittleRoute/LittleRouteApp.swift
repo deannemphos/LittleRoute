@@ -31,13 +31,13 @@ extension EnvironmentValues {
 @main
 struct LittleRouteApp: App {
     @Environment(\.scenePhase) private var scenePhase
-    @AppStorage("adaptationEnabled") private var adaptationEnabled = false
-    @AppStorage("backgroundAdaptationEnabled") private var backgroundAdaptationEnabled = false
+    @AppStorage(SettingsKey.adaptationEnabled) private var adaptationEnabled = false
+    @AppStorage(SettingsKey.backgroundAdaptationEnabled) private var backgroundAdaptationEnabled = false
     @AppStorage(ContextHold.key) private var contextLocked = false
-    @AppStorage("lowEnergy") private var lowEnergy = false
+    @AppStorage(SettingsKey.lowEnergy) private var lowEnergy = false
     @AppStorage(Surface.glassKey) private var liquidGlass = false
-    @AppStorage("zoneDwell") private var dwell = 30.0
-    @AppStorage("musicTransition") private var transition = MusicTransition.fade
+    @AppStorage(SettingsKey.zoneDwell) private var dwell = 30.0
+    @AppStorage(SettingsKey.musicTransition) private var transition = MusicTransition.fade
     @AppStorage(DebugMode.enabledKey) private var debugMode = false
     @AppStorage(DebugMode.contextKey) private var debugContext = ""
     @State private var lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
