@@ -39,10 +39,12 @@ final class DetectorFlowTests {
     private let provider = Provider()
     private let store = Store()
     private var clock = Date(timeIntervalSince1970: 1_000)
+    private let midday = Calendar.fixed(hoursFromGMT: 12)
 
     private func detector() -> ContextDetector {
         let detector = ContextDetector(poiProvider: provider, store: store, weatherProvider: nil)
         detector.now = { self.clock }
+        detector.calendar = midday
         return detector
     }
 
@@ -98,6 +100,7 @@ final class DetectorFlowTests {
         let weather = Weather()
         let detector = ContextDetector(poiProvider: provider, store: store, weatherProvider: weather)
         detector.now = { self.clock }
+        detector.calendar = midday
         deliver(0)
         detector.start()
         deliver(5)
@@ -363,6 +366,7 @@ final class DetectorFlowTests {
         let weather = Weather()
         let detector = ContextDetector(poiProvider: provider, store: store, weatherProvider: weather)
         detector.now = { self.clock }
+        detector.calendar = midday
         deliver(0)
         detector.start()
         weather.requests[0](.rainy)
@@ -388,11 +392,14 @@ final class DetectorFlowTests {
 
     /// A detector that has seen `places` and `weather` from the origin.
     private func observing(_ places: [MKMapItem], weather condition: ContextClassifier.Condition? = nil,
-                           speed: Double = 0, tiredOf indebted: MusicContext? = nil) async -> ContextDetector {
+                           speed: Double = 0, tiredOf indebted: MusicContext? = nil, calendar: Calendar? = nil,
+                           custom: CustomPlace? = nil) async -> ContextDetector {
         let weather = Weather()
         let detector = ContextDetector(poiProvider: provider, initialContext: indebted ?? .all, store: Store(),
                                        weatherProvider: weather)
         detector.now = { self.clock }
+        detector.calendar = calendar ?? midday
+        if let custom { detector.addCustomPlace(custom) }
         clock = Date(timeIntervalSince1970: 1_000)
         if indebted != nil {
             detector.setVarietyEnabled(true)
@@ -415,6 +422,112 @@ final class DetectorFlowTests {
 
     private func winner(_ detector: ContextDetector) -> MusicContext? {
         ContextClassifier.winner(of: detector.contextScores)
+    }
+
+    private var closeCall: [MKMapItem] {
+        [place(.store, metersEast: 30), place(.nightlife, metersEast: 115)] + crowd
+    }
+
+    @Test func lateNightSettlesACloseCall() async {
+        let day = await observing(closeCall)
+        #expect(winner(day) == .store)
+        #expect(day.musicReason == "Location")
+        day.stop()
+
+        let night = await observing(closeCall, calendar: .fixed(hoursFromGMT: -2))
+        #expect(night.geographicContext == .store)
+        #expect(night.candidateContext == .nightlife)
+        #expect(night.musicReason == "Time of day")
+        #expect(!night.weatherInfluencesMusic)
+        night.stop()
+
+        let atTheCounter = await observing([place(.store, metersEast: 5), place(.nightlife, metersEast: 130)] + crowd,
+                                           calendar: .fixed(hoursFromGMT: -2))
+        #expect(winner(atTheCounter) == .store)
+        atTheCounter.stop()
+    }
+
+    @Test func timeOfDayYieldsToCustomPlacesAndSpeed() async throws {
+        let night = Calendar.fixed(hoursFromGMT: -2)
+        let shop = try #require(CustomPlace(name: "Shop", latitude: 0, longitude: 75 / 111_195,
+                                            contextKey: "store", radius: 100))
+        let custom = await observing([place(.nightlife, metersEast: 120)] + crowd, calendar: night, custom: shop)
+        #expect(winner(custom) == .store)
+        #expect(custom.musicReason == "Location")
+        custom.stop()
+
+        let driving = await observing(closeCall, speed: 30, calendar: night)
+        #expect(driving.candidateContext == .driving)
+        #expect(driving.musicReason == "High-speed travel")
+        driving.stop()
+    }
+
+    @Test func aNewPeriodIsNoticedWhileStandingStillAndStillNeedsDwell() async {
+        // 22:00 falls 200 seconds after the first fix.
+        let detector = await observing(closeCall, calendar: .fixed(hoursFromGMT: -2, minutes: -20))
+        #expect(detector.musicReason == "Location")
+        deliver(200)
+        #expect(detector.musicReason == "Time of day")
+        for time in stride(from: 205.0, through: 225.0, by: 5) { deliver(time) }
+        #expect(detector.confirmedContext == .all)
+        deliver(230)
+        #expect(detector.confirmedContext == .nightlife)
+        #expect(provider.requests.count == 1)
+        detector.stop()
+    }
+
+    @Test func hidingThePlaceYouAreInKeepsTheMusicUntilTheNextIsConfirmed() async throws {
+        let detector = detector()
+        deliver(0)
+        detector.start()
+        provider.requests[0](.success([place(.park, metersEast: 0), place(.restaurant, metersEast: 20)]))
+        await detector.waitForPendingGeometry()
+        for time in stride(from: 5.0, through: 30.0, by: 5) { deliver(time) }
+        #expect(detector.confirmedContext == .park)
+
+        let park = try #require(detector.zones.first { $0.context == .park })
+        detector.hide(park)
+        #expect(!detector.zones.contains { $0.id == park.id })
+        await detector.waitForPendingGeometry()
+        #expect(detector.geographicContext == .restaurant)
+        #expect(detector.zones.map(\.context) == [.restaurant])
+        #expect(detector.confirmedContext == .park)
+        for time in stride(from: 35.0, through: 115.0, by: 5) { deliver(time) }
+        #expect(detector.confirmedContext == .park)
+        deliver(120)
+        #expect(detector.confirmedContext == .restaurant)
+        #expect(self.detector().hiddenPlaces == [HiddenPlace(park)])
+
+        detector.unhidePlace(id: park.id)
+        await detector.waitForPendingGeometry()
+        #expect(detector.geographicContext == .park)
+        #expect(self.detector().hiddenPlaces.isEmpty)
+        #expect(provider.requests.count == 1)
+        detector.stop()
+    }
+
+    @Test func customPlacesCannotBeHidden() async throws {
+        let detector = await observing([], custom: try #require(CustomPlace(name: "Home", latitude: 0, longitude: 0,
+                                                                            contextKey: "home")))
+        let home = try #require(detector.zones.first)
+        detector.hide(home)
+        await detector.waitForPendingGeometry()
+        #expect(detector.hiddenPlaces.isEmpty)
+        #expect(detector.zones.map(\.name) == ["Home"])
+        detector.stop()
+    }
+
+    @Test func unreadableHiddenPlacesAreKeptAside() {
+        let key = ContextDetector.hiddenPlacesDefaultsKey
+        let broken = Data("broken".utf8)
+        store.values[key] = broken
+        let detector = detector()
+        #expect(detector.hiddenPlaces.isEmpty)
+        #expect(store.data(forKey: key) == broken)
+        detector.hide(.init(id: "poi-1", name: "Rosa's", coordinate: .init(latitude: 0, longitude: 0),
+                            context: .restaurant, radius: 70, score: 0))
+        #expect(self.detector().hiddenPlaces.map(\.id) == ["poi-1"])
+        #expect(store.values.contains { $0.key.hasPrefix("\(key).unreadable.") && $0.value as? Data == broken })
     }
 
     @Test func largerContextOutscoresACloserCommonPlace() async {

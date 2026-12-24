@@ -60,7 +60,7 @@ struct MapScreen: View {
         .tint(palette.isDark ? palette.art : palette.ink)
         .environment(\.palette, palette)
         .preferredColorScheme(palette.colorScheme)
-        .sheet(item: $preview) { SongPreview(subject: $0) }
+        .sheet(item: $preview) { SongPreview(subject: $0, onHide: detector.hide) }
     }
 
     private var header: some View {
@@ -107,6 +107,14 @@ struct MapScreen: View {
                 }
                 .buttonStyle(PlayerButtonStyle())
                 .accessibilityLabel("\(zone.name), \(zone.context.displayName)")
+                .contextMenu {
+                    if !zone.isCustom {
+                        Button("Not here", systemImage: "eye.slash") { detector.hide(zone) }
+                    }
+                }
+                .accessibilityActions {
+                    if !zone.isCustom { Button("Not here") { detector.hide(zone) } }
+                }
             }
         }
     }
@@ -344,19 +352,21 @@ struct SongPreview: View {
     }
 
     @State private var context: MusicContext
-    private let place: String?
+    private let place: ContextClassifier.Zone?
+    private let onHide: (ContextClassifier.Zone) -> Void
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelStoreHealth) private var storeHealth
     @Query(sort: \Song.title) private var songs: [Song]
 
-    init(subject: Subject) {
+    init(subject: Subject, onHide: @escaping (ContextClassifier.Zone) -> Void) {
+        self.onHide = onHide
         switch subject {
         case .context(let context):
             _context = State(initialValue: context)
             place = nil
         case .place(let zone):
             _context = State(initialValue: zone.context)
-            place = zone.name
+            place = zone
         }
     }
 
@@ -369,6 +379,17 @@ struct SongPreview: View {
         let palette = context.palette
         VStack(spacing: 0) {
             HStack {
+                if let place, !place.isCustom {
+                    Button {
+                        onHide(place)
+                        dismiss()
+                    } label: {
+                        Text("Not here").type(.label)
+                            .padding(.horizontal, Space.gutter)
+                    }
+                    .buttonStyle(PlayerButtonStyle())
+                    .accessibilityHint("Hides this place")
+                }
                 Spacer()
                 IconButton(icon: .close, label: "Close") { dismiss() }
             }
@@ -377,7 +398,7 @@ struct SongPreview: View {
             if place == nil { picker }
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    if let place { Text(place).type(.heading).accessibilityAddTraits(.isHeader) }
+                    if let place { Text(place.name).type(.heading).accessibilityAddTraits(.isHeader) }
                     if storeHealth.isDegraded {
                         Text("Your library can't be opened.").type(.body)
                     } else if shown.isEmpty {

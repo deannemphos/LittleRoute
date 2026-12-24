@@ -320,10 +320,11 @@ private struct CustomPlacesView: View {
                     }
                     .paperRows()
                 }
+                if !contextDetector.hiddenPlaces.isEmpty { hiddenPlaces }
             }
             .paperForm()
             .overlay {
-                if contextDetector.customPlaces.isEmpty {
+                if contextDetector.customPlaces.isEmpty && contextDetector.hiddenPlaces.isEmpty {
                     ContentUnavailableView("No Custom Places", systemImage: "mappin.slash",
                                            description: Text("Add a place, such as your home or office, and choose the music it should play."))
                 }
@@ -352,6 +353,32 @@ private struct CustomPlacesView: View {
             }
             .sensoryFeedback(.success, trigger: contextDetector.customPlaces)
         }
+    }
+
+    private var hiddenPlaces: some View {
+        Section {
+            ForEach(contextDetector.hiddenPlaces) { place in
+                LabeledContent {
+                    Button("Show again") { contextDetector.unhidePlace(id: place.id) }
+                        .buttonStyle(.borderless)
+                        .frame(minHeight: Size.hit)
+                        .accessibilityLabel("Show again, \(place.name)")
+                } label: {
+                    Label {
+                        Text(place.name)
+                    } icon: {
+                        if let context = MusicContext(storageKey: place.contextKey) {
+                            ContextIcon(context: context, size: 24)
+                        } else {
+                            Image(systemName: "mappin")
+                        }
+                    }
+                }
+            }
+        } header: {
+            Text("Hidden").font(TypeStyle.label.font)
+        }
+        .paperRows()
     }
 }
 

@@ -75,6 +75,39 @@ struct ContextClassifier {
         return adjusted
     }
 
+    // MARK: - Time of day
+
+    enum DayPeriod: Equatable, Sendable {
+        case lateNight, earlyMorning
+
+        init?(hour: Int) {
+            switch hour {
+            case 22..., ..<4: self = .lateNight
+            case 5..<10: self = .earlyMorning
+            default: return nil
+            }
+        }
+    }
+
+    // Small enough to settle only close calls.
+    static let favoredHourMultiplier: Double = 1.1
+    static let quietHourMultiplier: Double = 0.9
+
+    static func timeMultiplier(for context: MusicContext, in period: DayPeriod?) -> Double {
+        switch (period, context) {
+        case (.lateNight, .nightlife), (.earlyMorning, .restaurant), (.earlyMorning, .park):
+            return favoredHourMultiplier
+        case (.lateNight, .store), (.lateNight, .park), (.earlyMorning, .nightlife):
+            return quietHourMultiplier
+        default:
+            return 1.0
+        }
+    }
+
+    static func applyTime(to scores: [MusicContext: Double], period: DayPeriod?) -> [MusicContext: Double] {
+        Dictionary(uniqueKeysWithValues: scores.map { ($0.key, $0.value * timeMultiplier(for: $0.key, in: period)) })
+    }
+
     // MARK: - Profiles
 
     // Larger, less common places reach further than common, compact ones.
@@ -163,6 +196,8 @@ struct ContextClassifier {
 
     // MARK: - Zone identity
 
+    static let coordinateIDPrefix = "geo-"
+
     // Stable across searches, so the map does not redraw unchanged zones.
     private static func zoneID(for item: MKMapItem, context: MusicContext) -> String {
         if let identifier = item.identifier {
@@ -176,6 +211,6 @@ struct ContextClassifier {
         let coordinate = item.placemark.coordinate
         let latitude = String(format: "%.4f", coordinate.latitude)
         let longitude = String(format: "%.4f", coordinate.longitude)
-        return "geo-\(context.storageKey)-\(latitude)-\(longitude)-\(item.name ?? "")"
+        return "\(coordinateIDPrefix)\(context.storageKey)-\(latitude)-\(longitude)-\(item.name ?? "")"
     }
 }
