@@ -14,6 +14,11 @@ final class SongTagging {
         let songs: [Song]
     }
 
+    struct Change {
+        let song: Song
+        let contexts: [MusicContext]
+    }
+
     /// Waiting for a yes, because at least one song would be left without any context.
     var pendingRemoval: Removal?
     var saveError: String?
@@ -44,6 +49,12 @@ final class SongTagging {
         apply(context, tagged: true, to: songs)
     }
 
+    /// Gives each song its own contexts, all saved together.
+    @discardableResult
+    func add(_ changes: [Change]) -> Bool {
+        apply(changes, tagged: true)
+    }
+
     func remove(_ context: MusicContext, from songs: [Song]) {
         if songs.contains(where: { $0.isTagged(context) && $0.taggedContexts.allSatisfy { $0 == context } }) {
             pendingRemoval = Removal(context: context, songs: songs)
@@ -59,18 +70,24 @@ final class SongTagging {
 
     @discardableResult
     private func apply(_ context: MusicContext, tagged: Bool, to songs: [Song]) -> Bool {
-        guard !audio.isImporting, let modelContext = songs.first?.modelContext else { return false }
-        let changed = songs.filter { $0.isTagged(context) != tagged }
+        apply(songs.map { Change(song: $0, contexts: [context]) }, tagged: tagged)
+    }
+
+    private func apply(_ changes: [Change], tagged: Bool) -> Bool {
+        guard !audio.isImporting, let modelContext = changes.first?.song.modelContext else { return false }
+        let changed = changes.filter { change in change.contexts.contains { change.song.isTagged($0) != tagged } }
         guard !changed.isEmpty else { return true }
-        let previous = changed.map(\.locations)
-        for song in changed { song.setTagged(context, tagged) }
+        let previous = changed.map(\.song.locations)
+        for change in changed {
+            for context in change.contexts { change.song.setTagged(context, tagged) }
+        }
         do {
             try save(modelContext)
             let library = try modelContext.fetch(FetchDescriptor<Song>())
             audio.reloadQueue(newContext: audio.currentContext, shuffle: audio.isShuffled, songs: library)
             return true
         } catch {
-            for (song, tags) in zip(changed, previous) { song.locations = tags }
+            for (change, tags) in zip(changed, previous) { change.song.locations = tags }
             saveError = "\(error.localizedDescription) Nothing was changed. Try again."
             return false
         }
