@@ -72,6 +72,83 @@ struct AudioFile: Sendable {
         return number
     }
 
+    /// Genre and beats per minute. Neither is stored with the song.
+    static func style(at url: URL) async -> (genre: String?, tempo: Double?) {
+        var genre: String?
+        var tempo: Double?
+        if let items = try? await AVURLAsset(url: url).load(.metadata) {
+            genre = (try? await text(.id3MetadataContentType, in: items)).flatMap(Self.genre(from:))
+            if genre == nil { genre = try? await text(.iTunesMetadataUserGenre, in: items) }
+            if genre == nil, let code = try? await number(.iTunesMetadataPredefinedGenre, in: items) {
+                genre = genreName(code - 1)
+            }
+            tempo = (try? await text(.id3MetadataBeatsPerMinute, in: items)).flatMap(Self.tempo(from:))
+            if tempo == nil, let beats = try? await number(.iTunesMetadataBeatsPerMin, in: items) {
+                tempo = Self.tempo(from: String(beats))
+            }
+        }
+        if genre == nil || tempo == nil {
+            let info = infoDictionary(at: url)
+            genre = genre ?? info[kAFInfoDictionary_Genre].flatMap(Self.genre(from:))
+            tempo = tempo ?? info[kAFInfoDictionary_Tempo].flatMap(Self.tempo(from:))
+        }
+        return (genre, tempo)
+    }
+
+    static func tempo(from text: String) -> Double? {
+        let number = text.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: ",", with: ".")
+        guard let tempo = Double(number), (40...250).contains(tempo) else { return nil }
+        return tempo
+    }
+
+    /// "17", "(17)" and "(17)Rock" are all Rock. ID3v2.4 separates several genres with a null.
+    static func genre(from text: String) -> String? {
+        var names: [String] = []
+        for part in text.components(separatedBy: "\0") {
+            var rest = part.trimmingCharacters(in: .whitespacesAndNewlines)
+            while rest.hasPrefix("("), let end = rest.firstIndex(of: ")"),
+                  let name = Int(rest[rest.index(after: rest.startIndex)..<end]).flatMap(genreName) {
+                names.append(name)
+                rest = rest[rest.index(after: end)...].trimmingCharacters(in: .whitespaces)
+            }
+            if let number = Int(rest) {
+                if let name = genreName(number) { names.append(name) }
+            } else if !rest.isEmpty {
+                names.append(rest.hasPrefix("((") ? String(rest.dropFirst()) : rest)
+            }
+        }
+        var seen: Set<String> = []
+        names = names.filter { seen.insert($0).inserted }
+        return names.isEmpty ? nil : names.joined(separator: ", ")
+    }
+
+    private static func genreName(_ number: Int) -> String? {
+        genreNames.indices.contains(number) ? genreNames[number] : nil
+    }
+
+    /// The numbered genres of ID3, in order.
+    private static let genreNames = """
+        Blues|Classic Rock|Country|Dance|Disco|Funk|Grunge|Hip-Hop|Jazz|Metal|New Age|Oldies|Other|Pop|R&B|Rap|\
+        Reggae|Rock|Techno|Industrial|Alternative|Ska|Death Metal|Pranks|Soundtrack|Euro-Techno|Ambient|Trip-Hop|\
+        Vocal|Jazz+Funk|Fusion|Trance|Classical|Instrumental|Acid|House|Game|Sound Clip|Gospel|Noise|\
+        Alternative Rock|Bass|Soul|Punk|Space|Meditative|Instrumental Pop|Instrumental Rock|Ethnic|Gothic|\
+        Darkwave|Techno-Industrial|Electronic|Pop-Folk|Eurodance|Dream|Southern Rock|Comedy|Cult|Gangsta|Top 40|\
+        Christian Rap|Pop/Funk|Jungle|Native American|Cabaret|New Wave|Psychedelic|Rave|Showtunes|Trailer|Lo-Fi|\
+        Tribal|Acid Punk|Acid Jazz|Polka|Retro|Musical|Rock & Roll|Hard Rock|Folk|Folk-Rock|National Folk|Swing|\
+        Fast Fusion|Bebop|Latin|Revival|Celtic|Bluegrass|Avantgarde|Gothic Rock|Progressive Rock|\
+        Psychedelic Rock|Symphonic Rock|Slow Rock|Big Band|Chorus|Easy Listening|Acoustic|Humour|Speech|Chanson|\
+        Opera|Chamber Music|Sonata|Symphony|Booty Bass|Primus|Porn Groove|Satire|Slow Jam|Club|Tango|Samba|\
+        Folklore|Ballad|Power Ballad|Rhythmic Soul|Freestyle|Duet|Punk Rock|Drum Solo|A Cappella|Euro-House|\
+        Dance Hall
+        """.components(separatedBy: "|")
+
+    private static func number(_ identifier: AVMetadataIdentifier, in items: [AVMetadataItem]) async throws -> Int? {
+        guard let item = AVMetadataItem.metadataItems(from: items, filteredByIdentifier: identifier).first else { return nil }
+        if let number = try await item.load(.numberValue) { return number.intValue }
+        guard let data = try await item.load(.dataValue), (1...4).contains(data.count) else { return nil }
+        return data.reduce(0) { $0 << 8 | Int($1) }
+    }
+
     private static func text(_ identifier: AVMetadataIdentifier, in items: [AVMetadataItem]) async throws -> String? {
         guard let item = AVMetadataItem.metadataItems(from: items, filteredByIdentifier: identifier).first,
               let value = try await item.load(.stringValue) else { return nil }
