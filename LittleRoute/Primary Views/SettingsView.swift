@@ -13,6 +13,7 @@ struct SettingsView: View {
                 .tabItem { Label("Places", systemImage: "mappin.and.ellipse") }
         }
         .tint(Palette.paper.ink)
+        .preferredColorScheme(Palette.paper.colorScheme)
     }
 }
 

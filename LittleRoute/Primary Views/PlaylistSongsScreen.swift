@@ -6,7 +6,6 @@ struct PlaylistSongsScreen: View {
     let playlistID: Playlist.ID
     private let audio = AudioPlayerManager.shared
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.palette) private var palette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Query(sort: LibrarySort.title.descriptors) private var library: [Song]
     @State private var selection: Set<String> = []
@@ -50,7 +49,7 @@ struct PlaylistSongsScreen: View {
             ListRow(title: song.title, detail: song.artist ?? "Unknown artist") {
                 Cover(song: song, size: Size.hit)
             } trailing: {
-                Tick(isOn: isSelected).overlay { Circle().strokeBorder(isSelected ? .clear : palette.shade, lineWidth: 2) }
+                Tick(isOn: isSelected, rest: \.shade)
             }
         }
         .buttonStyle(PlayerButtonStyle())

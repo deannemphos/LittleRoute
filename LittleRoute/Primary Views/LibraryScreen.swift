@@ -21,6 +21,15 @@ enum LibrarySort: String, CaseIterable {
     }
 }
 
+extension AudioPlayerManager {
+    /// Keeps following the place, unlike playing one song by hand.
+    func play(playlist id: Playlist.ID?, songs: [Song]) {
+        let wasPaused = isPaused
+        activate(playlist: id, songs: songs)
+        if wasPaused { musicPlayPause() }
+    }
+}
+
 private enum Collection: String, CaseIterable {
     case all = "All songs", favorites = "Favorites", recent = "Recent", albums = "Albums"
 
@@ -242,7 +251,7 @@ private struct LibraryContent: View {
                 }
             }
         } label: {
-            Icon(.settings)
+            Icon(.filter)
                 .foregroundStyle(Palette.paper.ink)
                 .frame(width: Size.hit, height: Size.hit)
                 .contentShape(Rectangle())
@@ -322,7 +331,7 @@ private struct LibraryContent: View {
             HStack(spacing: 0) {
                 Icon(.add, size: 20)
                 Text(verbatim: "\u{a0}\u{a0}\u{a0}\u{a0}").type(.label).accessibilityHidden(true)
-                Text("No songs in this playlist, add some to start listening!").type(.label)
+                Text("Add songs").type(.label)
                     .multilineTextAlignment(.leading)
             }
             .padding(.horizontal, Space.margin)
@@ -340,7 +349,7 @@ private struct LibraryContent: View {
         let id = viewed?.songIDs.isEmpty == false ? viewed?.id : nil
         return Button {
             playTap += 1
-            audio.activate(playlist: id, songs: songs)
+            audio.play(playlist: id, songs: songs)
         } label: {
             Icon(.play, size: 20)
                 .foregroundStyle(surface == .solid ? Palette.paper.ground : Palette.paper.ink)
