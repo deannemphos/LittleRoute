@@ -2,6 +2,7 @@ import Accelerate
 import AVFoundation
 import Foundation
 import SwiftData
+import os
 
 extension SongTraits {
     /// Nil when cancelled, so half a reading is never kept.

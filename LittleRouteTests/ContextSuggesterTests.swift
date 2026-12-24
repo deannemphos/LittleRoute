@@ -24,8 +24,8 @@ struct ContextSuggesterTests {
     }
 
     @Test(arguments: [
-        ("Drum & Bass", [.nightlife, .gym]), ("R&B", [.restaurant, .city]), ("Hip-Hop/Rap", [.gym, .street, .city]),
-        ("Trip-Hop", [.home, .work, .rainy]), ("Bossa Nova", [.restaurant, .beach]), ("Southern Rock", [.driving, .town]),
+        ("Drum & Bass", [.nightlife, .gym]), ("R&B", [.restaurant, .city]), ("Hip-Hop/Rap", [.gym, .city]),
+        ("Trip-Hop", [.home, .work, .rainy]), ("Bossa Nova", [.restaurant, .beach]), ("Southern Rock", [.driving]),
         ("Heavy Metal", [.gym, .driving]), ("Alternative Rock", [.city, .driving])
     ] as [(String, [MusicContext])])
     func narrowGenresWinOverBroadOnes(genre: String, expected: [MusicContext]) {
@@ -46,7 +46,7 @@ struct ContextSuggesterTests {
             #expect(genre != nil)
             for loudness in [-30.0, -15, -5] {
                 let found = contexts(genre, loudness: loudness)
-                #expect(found.count <= 3 && Set(found).count == found.count && !found.contains(.all))
+                #expect(found.count <= 3 && Set(found).count == found.count && found.allSatisfy { ![.all, .street, .town].contains($0) })
             }
         }
     }

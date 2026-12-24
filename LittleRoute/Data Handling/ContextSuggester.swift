@@ -9,6 +9,7 @@ struct SongTraits: Codable, Equatable, Sendable {
 }
 
 /// Up to three contexts for a song, or none when its traits say too little.
+/// Never Streets or Towns, which nothing on the map can start.
 enum ContextSuggester {
     static func contexts(for traits: SongTraits) -> [MusicContext] {
         let calm = (traits.loudness ?? 0) <= -24
@@ -42,7 +43,7 @@ enum ContextSuggester {
               usual: [.home, .work, .rainy]),
         Style(genres: ["metal", "metalcore", "deathcore", "hardcore", "punk", "industrial", "grunge", "hard rock"],
               usual: [.gym, .driving]),
-        Style(genres: ["hip hop", "hiphop", "rap", "trap", "drill", "grime", "gangsta"], usual: [.gym, .street, .city]),
+        Style(genres: ["hip hop", "hiphop", "rap", "trap", "drill", "grime", "gangsta"], usual: [.gym, .city]),
         Style(genres: ["reggae", "reggaeton", "ska", "dancehall", "dance hall", "dub", "surf", "calypso", "soca"],
               usual: [.beach, .park]),
         Style(genres: ["bossa nova", "bossa"], usual: [.restaurant, .beach]),
@@ -54,7 +55,7 @@ enum ContextSuggester {
         Style(genres: ["classical", "opera", "chamber music", "sonata", "symphony", "baroque"], usual: [.home, .work]),
         Style(genres: ["ambient", "new age", "meditative", "meditation"], usual: [.home, .work]),
         Style(genres: ["soul", "neo soul", "r b", "rnb", "rhythm blues", "funk", "slow jam"], usual: [.restaurant, .city]),
-        Style(genres: ["blues", "country", "bluegrass", "americana", "southern rock"], usual: [.driving, .town]),
+        Style(genres: ["blues", "country", "bluegrass", "americana", "southern rock"], usual: [.driving]),
         Style(genres: ["folk", "acoustic", "celtic", "singer songwriter"], usual: [.park, .mountain, .home]),
         Style(genres: ["electronic", "electronica", "synthpop", "synth pop", "synthwave", "new wave"],
               usual: [.city, .driving], lifts: true),
