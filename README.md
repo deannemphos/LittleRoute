@@ -50,7 +50,8 @@ Opening Contexts from an album starts with its songs selected.
 
 Plus adds songs or creates a playlist. Playlists sit beside the Library title;
 tapping one shows its songs, and the play button makes it the active one and starts the
-music, still following the place. While one is active, contexts choose only from its songs. An empty playlist plays the
+music, still following the place. While one is active, contexts choose only from its songs. Playlists play in their own
+order, and albums in track order, so sorting applies to neither. An empty playlist plays the
 whole library. Hold a title to rename or delete it.
 
 Six short tips teach this, one at a time, where each thing happens: the pin, the map,
@@ -86,7 +87,7 @@ MapKit may omit places. Ground outside the loaded core is unknown, not a confirm
 Traveling zone. Sub-mesh islands may be missed; synthetic reference fixtures are
 checked outside a 20 m boundary-ambiguity band.
 
-**Adaptation is opt-in.** Import MP3s before enabling location in the player or
+**Adaptation is opt-in.** Import music before enabling location in the player or
 Settings. Manual selection locks the context until you unlock it. Tracking
 stops while locked or without music. After a minute paused outside the map,
 settings or context details, tracking sleeps until needed. Background tracking
@@ -131,9 +132,10 @@ switching or finishing the current song. Launch restores a matching saved
 position without starting playback. The lock screen shows the song's cover. After a media
 services reset the song returns paused where it was.
 
-MP3 imports have cancellation, progress and per-file results, serialized updates, staged file
-replacement and save-failure compensation. `ImportSession` publishes them. A skipped duplicate
-can replace the library's copy from the results, keeping its contexts. Library deletion requires confirmation.
+MP3, M4A, AAC, WAV, AIFF and FLAC imports have cancellation, progress and per-file results, serialized updates, staged file
+replacement and save-failure compensation. `ImportSession` publishes them. A
+duplicate is a file with identical content, whatever its name; two different files can share a
+name. Replace reinstalls that same song and rereads its tags, keeping its contexts. Library deletion requires confirmation.
 Search and title/artist sorting do not filter the playback library.
 
 Tap a song to play it; that holds the context, even after a relaunch, until you press the
@@ -158,6 +160,12 @@ V3 and V4 have identical stored shapes. The migration plan intentionally uses on
 shared shape for both rather than attempting an equal-model migration, and
 normalizes legacy tags before applying V5's name uniqueness constraint. Frozen
 schemas and stored context keys are preserved.
+
+V6 gives each song a UUID, a file name, a content hash and stored length, album and track
+(`LibraryUpgrade.swift`). The V5 store is first copied to `Library before V6` in Application
+Support. Favorites, history, playlists and the saved position then move to new UserDefaults
+keys by UUID; the old values stay. `LibraryBackfill` reads missing details in the background,
+and covers are cached as thumbnails. Older builds cannot open a V6 store.
 
 Geometry and transition helpers can also compile without Apple frameworks; that
 does not validate the iOS app. Simulator builds/tests do not establish device
