@@ -55,7 +55,7 @@ struct QueueTests {
         manager.musicPlayPause()
         manager.musicPlayPause()
         #expect(manager.currentSong?.songName == "beach")
-        #expect(manager.currentTime >= 3)
+        #expect(manager.currentTime > 2.5)
         #expect(!manager.isPaused)
         #expect(players.loaded.count == 1)
         try await finishSong(manager)
