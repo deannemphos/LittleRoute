@@ -1,5 +1,6 @@
 import SwiftUI
 import SwiftData
+import os
 
 // Whether the library is saved to disk or only held in memory.
 enum ModelStoreHealth {
@@ -109,7 +110,8 @@ struct LittleRouteApp: App {
                                                configurations: [onDisk])
             return (container, .onDisk)
         } catch {
-            print("Could not open the on-disk model store, falling back to memory: \(error)")
+            let failure = error as NSError
+            Log.library.error("Could not open the on-disk model store, falling back to memory: \(failure.domain, privacy: .public) \(failure.code, privacy: .public) \(String(describing: error), privacy: .private)")
 
             do {
                 // An in-memory store starts empty, so it needs no migration.
