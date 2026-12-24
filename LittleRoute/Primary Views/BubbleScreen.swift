@@ -27,11 +27,17 @@ struct BubbleScreen: View {
                 let available = min(proxy.size.width, Size.content) - 2 * Space.s
                 let width = typeSize.isAccessibilitySize ? available : min(120, (available - 12) / 3)
                 ScrollView {
-                    LazyVStack(spacing: 26) {
-                        ForEach(Array(rows.enumerated()), id: \.offset) { index, songs in
-                            row(songs, index: index, width: width)
+                    VStack(spacing: 0) {
+                        if Walkthrough.isEnabled && !songs.isEmpty && !AudioPlayerManager.shared.isImporting {
+                            TipCard(tip: RemoveTip(), gap: Space.xl)
+                        }
+                        LazyVStack(spacing: 26) {
+                            ForEach(Array(rows.enumerated()), id: \.offset) { index, songs in
+                                row(songs, index: index, width: width)
+                            }
                         }
                     }
+                    .frame(maxWidth: Size.content)
                     .padding(.horizontal, Space.s)
                     .padding(.top, Space.xl)
                     .padding(.bottom, 40)
@@ -90,6 +96,7 @@ struct BubbleScreen: View {
 
     private func remove(_ song: Song) {
         marked = nil
+        Walkthrough.performed(RemoveTip())
         tagging.remove(context, from: [song])
     }
 }

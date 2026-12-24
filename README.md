@@ -50,6 +50,11 @@ tapping one shows its songs, and the play button makes it the active one without
 starting or pausing the music. While one is active, contexts choose only from its songs. An empty playlist plays the
 whole library. Hold a title to rename or delete it.
 
+Six short tips teach this, one at a time, where each thing happens: the pin, the map,
+dragging a song, opening a bubble, taking a song out, and following the place again
+after a song played by hand holds the music (`Components/Walkthrough.swift`). Doing
+the thing ends its tip. Show Tips Again in Settings brings them back at the next launch.
+
 Liquid Glass in Settings switches every filled control between solid, the default,
 and glass (`Design/Surface.swift`). The Contexts selection panel is always glass.
 Reduce Transparency, Low Energy and Low Power Mode keep everything solid.
@@ -59,7 +64,8 @@ is bundled under the [SIL Open Font License](LittleRoute/PlusJakartaSans-OFL.txt
 
 To see the design without a library, launch a debug build with
 `--ui-testing --sample-library --context beach` (any storage key), and optionally
-`--playing` or `--zones-fixture`.
+`--playing` or `--zones-fixture`. Tips stay off under `--ui-testing`; add `--tips` to
+start the walkthrough from the beginning.
 
 ## Listening zones
 

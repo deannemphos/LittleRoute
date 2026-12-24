@@ -66,6 +66,7 @@ private struct SongMenu: ViewModifier {
 
     private func playNext() {
         contextLocked = true
+        Walkthrough.playedByHand()
         audio.playNext(song)
     }
 }

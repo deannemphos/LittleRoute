@@ -103,6 +103,27 @@ final class LittleRouteUITests: XCTestCase {
     }
 
     @MainActor
+    func testTipsFollowThePersonOneAtATime() {
+        let app = launch("--sample-library", "--tips", "-adaptationEnabled", "NO")
+        XCTAssertTrue(app.staticTexts["Music that follows you"].waitForExistence(timeout: 10))
+        attach(app, "Player tip")
+        let library = app.buttons["openLibrary"]
+        XCTAssertTrue(library.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        library.tap()
+        let drag = app.staticTexts["Give a song a place"]
+        // The simulator sometimes drops the first tap after a launch.
+        if !drag.waitForExistence(timeout: 3) { library.tap() }
+        XCTAssertTrue(drag.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts["Look inside a bubble"].exists)
+        attach(app, "Library tip")
+        app.buttons["Close tip"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["Look inside a bubble"].waitForExistence(timeout: 5))
+        app.buttons["contextBubble.beach"].tap()
+        XCTAssertTrue(app.staticTexts["Take a song out"].waitForExistence(timeout: 5))
+        attach(app, "Bubble tip")
+    }
+
+    @MainActor
     func testQueueStartsWithTheCurrentSong() {
         let app = launch("--sample-library")
         let queue = app.buttons["openQueue"]
