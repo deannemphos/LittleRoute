@@ -42,6 +42,15 @@ class AudioPlayerManager: NSObject, AVAudioPlayerDelegate {
 
     @ObservationIgnored private var recordedPlay = false
     @ObservationIgnored private var orderedQueue: [Song] = []
+    /// Songs tagged All that follow a context's few matches.
+    @ObservationIgnored private var fillerTracks: Set<Track> = []
+    /// Songs chosen with Play next, waiting for their turn.
+    @ObservationIgnored private var upNext: [Song] = []
+    /// The loaded song, if Play next chose it. It keeps its place when the queue is rebuilt.
+    @ObservationIgnored private var pickedSong: Song?
+    /// The loaded song is only filler in a new context, so the matches play next.
+    @ObservationIgnored private var isLeavingFiller = false
+    private static let fewMatches = 1..<5
     @ObservationIgnored private var retainedModelContexts: [ObjectIdentifier: ModelContext] = [:]
     @ObservationIgnored private var playingModelContext: ModelContext?
     @ObservationIgnored private var audioPlayer: (any SongPlayer)?
@@ -183,19 +192,27 @@ class AudioPlayerManager: NSObject, AVAudioPlayerDelegate {
             guard let self else { return }
             switch type {
             case .began:
-                let wasPlaying = !self.isPaused && self.audioPlayer != nil
-                self.cancelTransition()
-                self.wasPlayingBeforeInterruption = wasPlaying
-                self.pauseLoadedSong()
+                self.interruptionBegan()
             case .ended:
-                guard self.wasPlayingBeforeInterruption else { return }
-                self.wasPlayingBeforeInterruption = false
-                guard shouldResume else { return }
-                self.settleQueue(keepCurrentSong: true, autoplay: true)
+                self.interruptionEnded(shouldResume: shouldResume)
             @unknown default:
                 break
             }
         }
+    }
+
+    func interruptionBegan() {
+        let wasPlaying = !isPaused && audioPlayer != nil
+        cancelTransition()
+        wasPlayingBeforeInterruption = wasPlaying
+        pauseLoadedSong()
+    }
+
+    func interruptionEnded(shouldResume: Bool) {
+        guard wasPlayingBeforeInterruption else { return }
+        wasPlayingBeforeInterruption = false
+        guard shouldResume, isPaused else { return }
+        resume()
     }
 
     @objc nonisolated private func handleRouteChange(_ notification: Notification) {
@@ -275,8 +292,12 @@ class AudioPlayerManager: NSObject, AVAudioPlayerDelegate {
         let imported: Bool
 
         init(_ song: Song) {
-            name = song.songName
-            imported = song.isImported
+            self.init(name: song.songName, imported: song.isImported)
+        }
+
+        init(name: String, imported: Bool) {
+            self.name = name
+            self.imported = imported
         }
     }
 
@@ -297,8 +318,11 @@ class AudioPlayerManager: NSObject, AVAudioPlayerDelegate {
     private func resolveQueue(context: MusicContext, shuffle: Bool, songs library: [Song],
                               automatic: Bool = false) {
         let songs = playable(library)
+        let wasLibraryQueue = isLibraryQueue
         hasLibrarySongs = !library.isEmpty
         if automatic || songs.isEmpty || context != currentContext { isLibraryQueue = false }
+        let isNewSource = context != currentContext || wasLibraryQueue != isLibraryQueue
+        refreshPicks(from: library)
         if isLibraryQueue {
             setQueue(songs, shuffle: shuffle)
             return
@@ -309,37 +333,47 @@ class AudioPlayerManager: NSObject, AVAudioPlayerDelegate {
             source = .all
             matches = songs.filter { $0.isTagged(.all) }
         }
+        var filler: [Song] = []
+        if source != .all, Self.fewMatches.contains(matches.count) {
+            filler = songs.filter { $0.isTagged(.all) && !$0.isTagged(source) }
+        }
         let canKeep = automatic || (isKeepingPreviousQueue && context == currentContext)
         isKeepingPreviousQueue = false
         if matches.isEmpty, canKeep, !songs.isEmpty, audioPlayer != nil {
             let fresh = Dictionary(songs.map { (Track($0), $0) }, uniquingKeysWith: { first, _ in first })
-            matches = orderedQueue.compactMap { fresh[Track($0)] }
-            if !matches.isEmpty {
-                source = queueSource
+            let kept = orderedQueue.compactMap { fresh[Track($0)] }
+            if !kept.isEmpty || pickedSong != nil {
+                matches = kept.filter { !fillerTracks.contains(Track($0)) }
+                filler = kept.filter { fillerTracks.contains(Track($0)) }
+                source = matches.isEmpty && !filler.isEmpty ? .all : queueSource
                 isKeepingPreviousQueue = true
             }
         }
         currentContext = context
         queueSource = source
-        setQueue(matches, shuffle: shuffle)
+        let isLeaving = isNewSource && !isKeepingPreviousQueue
+        if isLeaving && recordedPlay { pickedSong = nil }
+        setQueue(matches, filler: filler, shuffle: shuffle,
+                 leavingFiller: (isLeaving || isLeavingFiller) && pickedSong == nil)
     }
 
-    private func setQueue(_ songs: [Song], shuffle: Bool) {
-        // SwiftData results are unordered.
-        if songs.first?.modelContext != nil && !isKeepingPreviousQueue {
-            orderedQueue = songs.sorted {
-                let comparison = $0.title.localizedStandardCompare($1.title)
-                return comparison == .orderedSame ? $0.songName < $1.songName : comparison == .orderedAscending
-            }
-        } else {
-            orderedQueue = songs
-        }
+    private func refreshPicks(from library: [Song]) {
+        guard !upNext.isEmpty || pickedSong != nil else { return }
+        let fresh = Dictionary(library.map { (Track($0), $0) }, uniquingKeysWith: { first, _ in first })
+        upNext = upNext.compactMap { fresh[Track($0)] }
+        pickedSong = pickedSong.flatMap { fresh[Track($0)] }
+    }
+
+    private func setQueue(_ songs: [Song], filler: [Song] = [], shuffle: Bool, leavingFiller: Bool = false) {
+        let matches = ordered(songs)
+        let filler = ordered(filler)
+        orderedQueue = matches + filler
+        fillerTracks = Set(filler.map(Track.init))
+        isLeavingFiller = leavingFiller && loadedTrack.map(fillerTracks.contains) == true
         if shuffle && isShuffled {
-            var fresh = Dictionary(orderedQueue.map { (Track($0), $0) }, uniquingKeysWith: { first, _ in first })
-            let survivors = songQueue.compactMap { fresh.removeValue(forKey: Track($0)) }
-            songQueue = survivors + history.shuffled(Array(fresh.values), id: \.listeningID)
+            songQueue = arranged(reshuffled(matches) + reshuffled(filler))
         } else {
-            songQueue = shuffle ? shuffledQueue() : orderedQueue
+            songQueue = arranged(shuffle ? shuffledQueue() : orderedQueue, pickedFirst: shuffle)
         }
         isShuffled = shuffle
         currentIndex = matchingCurrentIndex()
@@ -352,15 +386,58 @@ class AudioPlayerManager: NSObject, AVAudioPlayerDelegate {
         retainedModelContexts = contexts
     }
 
+    private func ordered(_ songs: [Song]) -> [Song] {
+        // SwiftData results are unordered.
+        guard songs.first?.modelContext != nil, !isKeepingPreviousQueue else { return songs }
+        return songs.sorted {
+            let comparison = $0.title.localizedStandardCompare($1.title)
+            return comparison == .orderedSame ? $0.songName < $1.songName : comparison == .orderedAscending
+        }
+    }
+
+    private func reshuffled(_ songs: [Song]) -> [Song] {
+        var fresh = Dictionary(songs.map { (Track($0), $0) }, uniquingKeysWith: { first, _ in first })
+        let survivors = songQueue.compactMap { fresh.removeValue(forKey: Track($0)) }
+        return survivors + history.shuffled(Array(fresh.values), id: \.listeningID)
+    }
+
     private func shuffledQueue() -> [Song] {
-        history.shuffled(orderedQueue, current: currentSong?.listeningID, id: \.listeningID)
+        let current = currentSong?.listeningID
+        let matches = orderedQueue.filter { !fillerTracks.contains(Track($0)) }
+        let filler = orderedQueue.filter { fillerTracks.contains(Track($0)) }
+        return history.shuffled(matches, current: current, id: \.listeningID)
+            + history.shuffled(filler, current: current, id: \.listeningID)
+    }
+
+    /// Puts the up-next songs after the loaded one, and a loaded pick back where it was.
+    private func arranged(_ songs: [Song], pickedFirst: Bool = false) -> [Song] {
+        guard !upNext.isEmpty || pickedSong != nil else { return songs }
+        var moved = Set(upNext.map(Track.init))
+        if let pickedSong { moved.insert(Track(pickedSong)) }
+        var queue = songs.filter { !moved.contains(Track($0)) }
+        if let pickedSong {
+            let track = Track(pickedSong)
+            let positions = Dictionary(queue.enumerated().map { (Track($1), $0) }, uniquingKeysWith: { first, _ in first })
+            let before = pickedFirst ? nil : songQueue.prefix(while: { Track($0) != track })
+                .last { positions[Track($0)] != nil }
+            queue.insert(pickedSong, at: before.flatMap { positions[Track($0)] }.map { $0 + 1 } ?? 0)
+        }
+        queue.insert(contentsOf: upNext, at: loadedIndex(in: queue).map { $0 + 1 } ?? 0)
+        return queue
+    }
+
+    private var loadedTrack: Track? {
+        guard audioPlayer != nil, let loadedSongName, let loadedSource else { return nil }
+        return Track(name: loadedSongName, imported: loadedSource)
+    }
+
+    private func loadedIndex(in songs: [Song]) -> Int? {
+        guard !isLeavingFiller, let loadedTrack else { return nil }
+        return songs.firstIndex { Track($0) == loadedTrack }
     }
 
     private func matchingCurrentIndex() -> Int? {
-        guard let loadedSongName, audioPlayer != nil else { return nil }
-        return songQueue.firstIndex {
-            $0.songName == loadedSongName && $0.isImported == loadedSource
-        }
+        loadedIndex(in: songQueue)
     }
 
     public func reloadQueue(newContext: MusicContext, shuffle: Bool, songs: [Song],
@@ -450,14 +527,15 @@ class AudioPlayerManager: NSObject, AVAudioPlayerDelegate {
 
     public func musicPlayPause() {
         cancelTransition()
-        if !isPaused {
-            pauseLoadedSong()
-        } else {
-            if currentIndex == nil || audioPlayer == nil {
-                guard !songQueue.isEmpty, loadSong(at: currentIndex ?? 0) else { return }
-            }
-            playLoadedSong()
+        if isPaused { resume() } else { pauseLoadedSong() }
+    }
+
+    // A loaded song may be outside the queue while it finishes; the next one then comes from the top.
+    private func resume() {
+        if audioPlayer == nil {
+            guard !songQueue.isEmpty, loadSong(at: currentIndex ?? 0) else { return }
         }
+        playLoadedSong()
     }
 
     private func pauseLoadedSong() {
@@ -537,7 +615,7 @@ class AudioPlayerManager: NSObject, AVAudioPlayerDelegate {
         playlists.activate(id)
         isLibraryQueue = false
         resolveQueue(context: currentContext, shuffle: isShuffled, songs: library)
-        if songQueue.isEmpty { useLibraryQueue(playable(library)) }
+        if orderedQueue.isEmpty { useLibraryQueue(playable(library)) }
         settleQueue(keepCurrentSong: true, autoplay: wasPlaying)
     }
 
@@ -551,16 +629,11 @@ class AudioPlayerManager: NSObject, AVAudioPlayerDelegate {
 
     func playNext(_ song: Song) {
         let track = Track(song)
-        let current = currentSong.map(Track.init)
-        guard current != track else { return }
+        guard currentSong.map(Track.init) != track else { return }
         hasLibrarySongs = true
-        func insertNext(in queue: inout [Song]) {
-            queue.removeAll { Track($0) == track }
-            let index = queue.firstIndex { Track($0) == current }
-            queue.insert(song, at: index.map { $0 + 1 } ?? 0)
-        }
-        insertNext(in: &orderedQueue)
-        insertNext(in: &songQueue)
+        upNext.removeAll { Track($0) == track }
+        upNext.insert(song, at: 0)
+        songQueue = arranged(songQueue)
         if let context = song.modelContext { retainedModelContexts[ObjectIdentifier(context)] = context }
         currentIndex = matchingCurrentIndex()
         if audioPlayer == nil { loadSong(at: 0) }
@@ -594,7 +667,7 @@ class AudioPlayerManager: NSObject, AVAudioPlayerDelegate {
         let wasPlaying = !isPaused
         cancelTransition()
         isShuffled.toggle()
-        songQueue = isShuffled ? shuffledQueue() : orderedQueue
+        songQueue = arranged(isShuffled ? shuffledQueue() : orderedQueue, pickedFirst: isShuffled)
         currentIndex = matchingCurrentIndex()
         settleQueue(keepCurrentSong: true, autoplay: wasPlaying)
     }
@@ -648,6 +721,19 @@ class AudioPlayerManager: NSObject, AVAudioPlayerDelegate {
     private func prepareSong(at index: Int) -> Bool {
         guard songQueue.indices.contains(index) else { return false }
         let song = songQueue[index]
+        let track = Track(song)
+        let isPicked = (upNext + [pickedSong].compactMap { $0 }).contains { Track($0) == track }
+        upNext.removeAll { Track($0) == track }
+        guard prepare(song, at: index) else { return false }
+        if isPicked { pickedSong = song }
+        if !upNext.isEmpty {
+            songQueue = arranged(songQueue)
+            currentIndex = matchingCurrentIndex()
+        }
+        return true
+    }
+
+    private func prepare(_ song: Song, at index: Int?) -> Bool {
         do {
             let prepared: any SongPlayer
             if let playerFactory {
@@ -697,6 +783,8 @@ class AudioPlayerManager: NSObject, AVAudioPlayerDelegate {
         loadedSongName = nil
         loadedSource = nil
         currentSong = nil
+        pickedSong = nil
+        isLeavingFiller = false
         playingModelContext = nil
         currentIndex = nil
         isPaused = true
