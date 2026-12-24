@@ -9,7 +9,11 @@ enum DebugMode {
     static let contextKey = "debugContext"
 
     static func forcedContext(enabled: Bool, key: String) -> MusicContext? {
-        enabled ? MusicContext(storageKey: key) : nil
+        #if DEBUG
+        return enabled ? MusicContext(storageKey: key) : nil
+        #else
+        return nil
+        #endif
     }
 }
 

@@ -87,8 +87,10 @@ private struct PlaybackSettingsView: View {
                 .paperRows()
                 StorageSection()
                     .paperRows()
+                #if DEBUG
                 debug
                     .paperRows()
+                #endif
             }
             .paperForm()
             .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange)) { _ in
@@ -148,6 +150,7 @@ private struct PlaybackSettingsView: View {
         }
     }
 
+    #if DEBUG
     private var debug: some View {
         Section {
             Toggle("Debug Mode", isOn: $debugMode)
@@ -163,6 +166,7 @@ private struct PlaybackSettingsView: View {
             Text("Choose a context to switch to it by hand. Location stays paused until you choose Automatic or turn Debug Mode off.")
         }
     }
+    #endif
 
     private func bandRow(_ band: Int) -> some View {
         let frequency = AudioGraph.bandFrequencies[band]
