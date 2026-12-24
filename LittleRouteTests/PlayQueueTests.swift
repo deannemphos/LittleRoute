@@ -112,6 +112,152 @@ struct PlayQueueTests {
         #expect(queue.currentIndex == 3)
     }
 
+    // MARK: Editing
+
+    @Test func upcomingWrapsUnlessRepeatIsOff() {
+        let library = ["a", "b", "c", "d"].map { song($0, .all) }
+        var queue = queue(library)
+        #expect(names(queue.upcoming) == ["a", "b", "c", "d"])
+        play(2, in: &queue)
+        #expect(names(queue.upcoming) == ["d", "a", "b"])
+        queue.cycleRepeatMode()
+        #expect(names(queue.upcoming) == ["d", "a", "b"])
+        queue.cycleRepeatMode()
+        #expect(names(queue.upcoming) == ["d"])
+        play(3, in: &queue)
+        #expect(queue.upcoming.isEmpty)
+    }
+
+    @Test func movedSongsKeepTheirPlacesUntilANewContext() {
+        let library = ["a", "b", "c", "d"].map { song($0, .all, .beach) }
+        var queue = queue(library)
+        play(1, in: &queue)
+        queue.move(library[3].listeningID, after: nil)
+        #expect(names(queue.songs) == ["a", "b", "d", "c"])
+        queue.move(library[0].listeningID, after: library[3].listeningID)
+        #expect(names(queue.upcoming) == ["d", "a", "c"])
+        #expect(queue.currentIndex == 0)
+        rebuild(&queue, library + [song("new", .all)])
+        #expect(names(queue.songs) == ["b", "d", "a", "c", "new"])
+        rebuild(&queue, library, for: .beach)
+        #expect(names(queue.songs) == ["a", "b", "c", "d"])
+    }
+
+    @Test func aMoveInAShuffledQueueLeavesTheUnshuffledOrder() throws {
+        let library = (1...6).map { song("s\($0)", .all) }
+        var queue = queue(library)
+        play(0, in: &queue)
+        queue.toggleShuffle(history: history)
+        let last = try #require(queue.upcoming.last)
+        queue.move(last.listeningID, after: nil)
+        #expect(queue.upcoming.first === last)
+        let moved = names(queue.songs)
+        rebuild(&queue, library, shuffle: true)
+        #expect(names(queue.songs) == moved)
+        queue.toggleShuffle(history: history)
+        #expect(names(queue.songs) == names(library))
+    }
+
+    @Test func fillerCanBeMovedAheadOfMatchesEvenShuffled() {
+        let library = [song("m1", .beach), song("m2", .beach), song("all", .all)]
+        for shuffle in [false, true] {
+            var queue = PlayQueue()
+            rebuild(&queue, library, for: .beach, shuffle: shuffle)
+            play(0, in: &queue)
+            queue.move(library[2].listeningID, after: nil)
+            rebuild(&queue, library, for: .beach, shuffle: shuffle)
+            #expect(queue.upcoming.first?.songName == "all")
+        }
+    }
+
+    @Test func removedSongsReturnOnlyInANewContext() {
+        let library = ["a", "b", "c"].map { song($0, .all, .beach) }
+        var queue = queue(library)
+        play(0, in: &queue)
+        queue.remove([library[0].listeningID, library[1].listeningID], current: library[0])
+        #expect(names(queue.songs) == ["a", "c"])
+        rebuild(&queue, library)
+        #expect(names(queue.songs) == ["a", "c"])
+        queue.toggleShuffle(history: history)
+        queue.toggleShuffle(history: history)
+        #expect(names(queue.songs) == ["a", "c"])
+        rebuild(&queue, library, for: .beach)
+        #expect(names(queue.songs) == ["a", "b", "c"])
+    }
+
+    @Test func removedSongsStayOutWhileThePreviousQueueIsKept() {
+        let library = ["a", "b", "c"].map { song($0, .beach) }
+        var queue = queue(library, for: .beach)
+        play(0, in: &queue)
+        queue.remove([library[1].listeningID], current: library[0])
+        rebuild(&queue, library, for: .gym, automatic: true)
+        #expect(queue.isKeepingPrevious)
+        #expect(names(queue.songs) == ["a", "c"])
+    }
+
+    @Test func playNextBringsARemovedSongBack() {
+        let library = ["a", "b", "c"].map { song($0, .all) }
+        var queue = queue(library)
+        play(0, in: &queue)
+        queue.remove([library[2].listeningID], current: library[0])
+        queue.playNext(library[2])
+        #expect(names(queue.songs) == ["a", "c", "b"])
+        rebuild(&queue, library)
+        #expect(names(queue.songs) == ["a", "c", "b"])
+    }
+
+    @Test func aPickMovedDownStaysInThisContextOnly() {
+        let library = [song("a", .all), song("b", .all), song("c", .all), song("gym", .gym), song("beach", .beach)]
+        var queue = queue(library)
+        play(0, in: &queue)
+        queue.playNext(library[3])
+        queue.move(library[3].listeningID, after: library[1].listeningID)
+        #expect(names(queue.songs) == ["a", "b", "gym", "c"])
+        rebuild(&queue, library)
+        #expect(names(queue.songs) == ["a", "b", "gym", "c"])
+        rebuild(&queue, library, for: .beach, automatic: true)
+        #expect(names(queue.songs) == ["beach", "a", "b", "c"])
+    }
+
+    @Test func aSongMovedBetweenPicksPlaysBetweenThem() {
+        let library = ["a", "b", "c", "x", "y"].map { song($0, .all) }
+        var queue = queue(library)
+        play(0, in: &queue)
+        queue.playNext(library[4])
+        queue.playNext(library[3])
+        #expect(names(queue.songs) == ["a", "x", "y", "b", "c"])
+        queue.move(library[2].listeningID, after: library[3].listeningID)
+        for name in ["x", "c", "y", "b"] {
+            play(queue.index(stepping: 1), in: &queue)
+            #expect(queue.songs[queue.currentIndex ?? 0].songName == name)
+            rebuild(&queue, library)
+        }
+    }
+
+    @Test func clearingLeavesOnlyTheLoadedSongEvenOutsideTheQueue() {
+        let library = [song("beach", .beach), song("gym", .gym)]
+        var queue = queue(library, for: .beach)
+        play(0, in: &queue)
+        rebuild(&queue, library, for: .gym, automatic: true)
+        #expect(names(queue.songs) == ["gym"])
+        #expect(queue.currentIndex == nil)
+        queue.remove(Set(queue.upcoming.map(\.listeningID)), current: library[0])
+        #expect(names(queue.songs) == ["beach"])
+        #expect(queue.currentIndex == 0)
+        rebuild(&queue, library, for: .gym)
+        #expect(names(queue.songs) == ["beach"])
+    }
+
+    @Test func aClearedQueueRefillsWhenItsLastSongGoes() {
+        let library = ["a", "b", "c"].map { song($0, .all) }
+        var queue = queue(library)
+        play(0, in: &queue)
+        queue.remove(Set(queue.upcoming.map(\.listeningID)), current: library[0])
+        #expect(names(queue.songs) == ["a"])
+        rebuild(&queue, Array(library.dropFirst()))
+        #expect(names(queue.songs) == ["b", "c"])
+    }
+
     // MARK: Moving through
 
     @Test func repeatDecidesWhatFollows() {

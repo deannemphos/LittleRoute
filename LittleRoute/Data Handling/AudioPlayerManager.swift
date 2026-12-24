@@ -87,6 +87,8 @@ class AudioPlayerManager: NSObject, AVAudioPlayerDelegate {
     }
 
     var songQueue: [Song] { queue.songs }
+    /// What plays after the current song.
+    var upcomingSongs: [Song] { queue.upcoming }
     var currentContext: MusicContext { queue.context }
     var queueSource: MusicContext { queue.source }
     var isShuffled: Bool { queue.isShuffled }
@@ -308,9 +310,10 @@ class AudioPlayerManager: NSObject, AVAudioPlayerDelegate {
     }
 
     func editPlaylists(songs library: [Song], _ edit: (inout PlaylistStore) -> Void) {
-        let previous = playlists.active?.songIDs ?? []
+        let previous = playlists.active
         edit(&playlists)
-        guard playlists.active?.songIDs ?? [] != previous else { return }
+        guard playlists.active?.songIDs ?? [] != previous?.songIDs ?? [] else { return }
+        if playlists.active?.id != previous?.id { queue.forgetEdits() }
         reloadQueue(songs: library)
     }
 
@@ -529,7 +532,7 @@ class AudioPlayerManager: NSObject, AVAudioPlayerDelegate {
         let wasPlaying = !isPaused
         cancelTransition()
         playlists.activate(id)
-        queue.leaveLibrary()
+        queue.startOver()
         resolveQueue(context: currentContext, shuffle: isShuffled, songs: library)
         if queue.ordered.isEmpty { useLibraryQueue(playable(library)) }
         settleQueue(keepCurrentSong: true, autoplay: wasPlaying)
@@ -542,6 +545,20 @@ class AudioPlayerManager: NSObject, AVAudioPlayerDelegate {
         if let context = song.modelContext { retainedModelContexts[ObjectIdentifier(context)] = context }
         if audioPlayer == nil { loadSong(at: 0) }
     }
+
+    /// `previous` is the song it goes after, or nil for the front of what is coming.
+    func moveInQueue(_ song: Song, after previous: Song?) {
+        queue.move(song.listeningID, after: previous?.listeningID)
+    }
+
+    func removeFromQueue(_ songs: [Song]) {
+        let wasOutside = queue.currentIndex == nil
+        queue.remove(Set(songs.map(\.listeningID)), current: currentSong)
+        // With nothing left to fade to, the current song keeps playing.
+        if wasOutside, queue.currentIndex != nil, fadingOutPlayerID != nil { cancelTransition() }
+    }
+
+    func clearUpcomingSongs() { removeFromQueue(upcomingSongs) }
 
     func cycleRepeatMode() { queue.cycleRepeatMode() }
 

@@ -164,6 +164,52 @@ struct QueueTests {
         #expect(manager.currentSong?.songName == "c")
     }
 
+    // MARK: Editing
+
+    @Test func editingTheQueueNeverInterruptsTheCurrentSong() {
+        let library = ["a", "b", "c", "d"].map { song($0, .all) }
+        let manager = manager(library)
+        defer { stop(manager) }
+        manager.musicPlayPause()
+        manager.seek(to: 3)
+        manager.moveInQueue(library[3], after: nil)
+        manager.removeFromQueue([library[1]])
+        #expect(names(manager) == ["a", "d", "c"])
+        manager.clearUpcomingSongs()
+        manager.reloadQueue(newContext: .all, shuffle: false, songs: library)
+        #expect(names(manager) == ["a"])
+        #expect(!manager.isPaused)
+        #expect(manager.currentTime > 2.5)
+        #expect(players.loaded.count == 1)
+    }
+
+    @Test func clearingDuringAFadeKeepsTheCurrentSong() async throws {
+        let library = [song("beach", .beach), song("gym", .gym)]
+        let manager = manager(library, context: .beach)
+        defer { stop(manager) }
+        manager.musicPlayPause()
+        manager.switchContext(to: .gym, songs: library, fadeDuration: 0.05)
+        manager.clearUpcomingSongs()
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(manager.currentSong?.songName == "beach")
+        #expect(!manager.isPaused)
+        #expect(players.loaded.count == 1)
+        #expect(players.loaded.last?.volume == 1)
+    }
+
+    @Test func choosingAPlaylistOrALibrarySongStartsOver() {
+        let library = ["a", "b", "c"].map { song($0, .all) }
+        let manager = manager(library)
+        defer { stop(manager) }
+        manager.removeFromQueue([library[1]])
+        manager.playFromLibrary(library[1], songs: library)
+        #expect(manager.currentSong?.songName == "b")
+        #expect(names(manager) == ["a", "b", "c"])
+        manager.clearUpcomingSongs()
+        manager.activate(playlist: nil, songs: library)
+        #expect(names(manager) == ["a", "b", "c"])
+    }
+
     // MARK: Few matches
 
     @Test func fourMatchesAreFollowedByAllButFiveAreNot() {
