@@ -124,6 +124,25 @@ struct PlaylistTests {
         }
     }
 
+    @Test(arguments: [true, false])
+    func playingAPlaylistAlwaysPlaysAndKeepsFollowingThePlace(playing: Bool) {
+        let manager = manager()
+        defer { manager.reloadQueue(newContext: .all, shuffle: false, songs: []) }
+        manager.reloadQueue(newContext: .beach, shuffle: false, songs: library)
+        if playing { manager.musicPlayPause() }
+        let id = manager.playlists.create(named: "Trip")
+        manager.playlists.add(ids("c", "d"), to: id)
+        manager.play(playlist: id, songs: library)
+        #expect(!manager.isPaused)
+        #expect(manager.playlists.active?.id == id)
+        #expect(names(manager) == ["c"])
+        manager.play(playlist: id, songs: library)
+        #expect(!manager.isPaused)
+        manager.switchContext(to: .gym, songs: library, fadeDuration: 0)
+        #expect(names(manager) == ["d"])
+        #expect(!manager.isPaused)
+    }
+
     @Test func aSavedPositionOutsideThePlaylistIsNotRestored() throws {
         let suite = "playlists-\(UUID().uuidString)"
         let store = try #require(UserDefaults(suiteName: suite))
