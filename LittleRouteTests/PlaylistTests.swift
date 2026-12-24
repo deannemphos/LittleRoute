@@ -24,15 +24,15 @@ struct PlaylistTests {
     @Test func contextsChooseOnlyFromTheSelectedPlaylist() {
         let manager = manager()
         manager.reloadQueue(newContext: .beach, shuffle: false, songs: library)
-        #expect(names(manager) == ["b", "c"])
+        #expect(names(manager) == ["b", "c", "a", "e"])
         manager.editPlaylists(songs: library) {
             let id = $0.create(named: "Trip")
             $0.add(ids("a", "c", "d"), to: id)
             $0.activate(id)
         }
-        #expect(names(manager) == ["c"])
+        #expect(names(manager) == ["c", "a"])
         manager.switchContext(to: .gym, songs: library, fadeDuration: 0)
-        #expect(names(manager) == ["d"])
+        #expect(names(manager) == ["d", "a"])
         manager.switchContext(to: .park, songs: library, fadeDuration: 0)
         #expect(names(manager) == ["a"])
         #expect(manager.queueSource == .all)
@@ -75,7 +75,7 @@ struct PlaylistTests {
             let id = $0.create(named: "Trip")
             $0.add(ids("c"), to: id)
         }
-        #expect(names(manager) == ["b", "c"])
+        #expect(names(manager) == ["b", "c", "a", "e"])
         #expect(manager.playlists.active == nil)
     }
 
@@ -85,14 +85,14 @@ struct PlaylistTests {
         manager.reloadQueue(newContext: .beach, shuffle: false, songs: library)
         let id = manager.playlists.create(named: "Trip")
         manager.activate(playlist: id, songs: library)
-        #expect(names(manager) == ["b", "c"])
+        #expect(names(manager) == ["b", "c", "a", "e"])
         #expect(manager.playlists.active == nil)
 
         manager.playlists.add(ids("c"), to: id)
         manager.activate(playlist: id, songs: library)
         #expect(names(manager) == ["c"])
         manager.editPlaylists(songs: library) { $0.remove("import:c", from: id) }
-        #expect(names(manager) == ["b", "c"])
+        #expect(names(manager) == ["b", "c", "a", "e"])
         #expect(manager.playlists.active == nil)
     }
 
@@ -155,7 +155,7 @@ struct PlaylistTests {
         let manager = manager(store: store)
         manager.reloadQueue(newContext: .beach, shuffle: false, songs: library)
         #expect(manager.currentSong?.songName == "b")
-        #expect(names(manager) == ["b"])
+        #expect(names(manager) == ["b", "a"])
     }
 
     @Test func playlistsSurviveARelaunch() throws {
