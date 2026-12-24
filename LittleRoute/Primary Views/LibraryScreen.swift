@@ -55,7 +55,6 @@ private struct LibraryContent: View {
     @Query private var songs: [Song]
     @State private var viewedID: Playlist.ID?
     @State private var collection = Collection.all
-    @State private var albums: [String: LibraryAlbum] = [:]
     @State private var album: LibraryAlbum?
     @State private var searchInput: String?
     @State private var query = ""
@@ -78,8 +77,9 @@ private struct LibraryContent: View {
     var body: some View {
         let library = songs.filter(\.isImported)
         let playlist = viewed
-        let imported = playlist.map { library.filter($0.contains) } ?? library
+        let imported = playlist.map { $0.members(of: library) } ?? library
         let shown = visible(imported)
+        let isAlbumGone = album.map { album in !library.contains { $0.libraryAlbum == album } } ?? false
         GeometryReader { proxy in
             let height = proxy.size.height + proxy.safeAreaInsets.top + proxy.safeAreaInsets.bottom
             VStack(spacing: 0) {
@@ -149,13 +149,7 @@ private struct LibraryContent: View {
             }
             query = searchInput ?? ""
         }
-        .task(id: collection == .albums && !audio.isImporting ? library.map(\.songName) : nil) {
-            guard collection == .albums, !audio.isImporting else { return }
-            let index = await AlbumIndex.shared.read(library.map(\.songName))
-            guard !Task.isCancelled else { return }
-            albums = index
-            if let album, !index.values.contains(album) { self.album = nil }
-        }
+        .onChange(of: isAlbumGone) { _, isGone in if isGone { album = nil } }
     }
 
     // MARK: Header
@@ -245,7 +239,7 @@ private struct LibraryContent: View {
                     Button("Clear history", role: .destructive) { audio.history.clearPlays() }
                         .disabled(plays.isEmpty)
                 }
-            } else {
+            } else if viewed == nil && album == nil {
                 Picker("Sort by", selection: $sort) {
                     ForEach(LibrarySort.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                 }
@@ -271,7 +265,7 @@ private struct LibraryContent: View {
         query.isEmpty || song.title.localizedStandardContains(query)
             || (song.artist ?? "").localizedStandardContains(query)
             || song.songName.localizedStandardContains(query)
-            || (collection == .albums && albums[song.songName]?.title.localizedStandardContains(query) == true)
+            || (collection == .albums && song.libraryAlbum.title.localizedStandardContains(query))
     }
 
     private func visible(_ imported: [Song]) -> [Song] {
@@ -283,7 +277,8 @@ private struct LibraryContent: View {
             var byID = Dictionary(imported.filter(matches).map { ($0.listeningID, $0) }, uniquingKeysWith: { first, _ in first })
             return audio.history.plays.compactMap { byID.removeValue(forKey: $0) }
         case .albums:
-            return imported.filter { (album == nil || (albums[$0.songName] ?? .unknown) == album) && matches($0) }
+            let found = imported.filter { (album == nil || $0.libraryAlbum == album) && matches($0) }
+            return album == nil ? found : found.sorted(by: Song.inTrackOrder)
         }
     }
 
@@ -300,7 +295,7 @@ private struct LibraryContent: View {
                 LazyVStack(spacing: 0) {
                     if imported.isEmpty && !audio.isImporting {
                         SquareRow {
-                            ActionSquare(icon: .add, label: "Choose MP3s from Files", primary: true, action: musicPicker.open)
+                            ActionSquare(icon: .add, label: "Choose music from Files", primary: true, action: musicPicker.open)
                                 .squareSpan(3)
                         }
                     } else if shown.isEmpty && !imported.isEmpty {
@@ -398,7 +393,7 @@ private struct LibraryContent: View {
     }
 
     private func albumRows(_ shown: [Song]) -> some View {
-        let groups = Dictionary(grouping: shown) { albums[$0.songName] ?? .unknown }
+        let groups = Dictionary(grouping: shown, by: \.libraryAlbum)
         return ForEach(groups.keys.sorted(), id: \.self) { album in
             Button { self.album = album } label: {
                 ListRow(title: album.title, detail: album.artist ?? "Unknown artist") {

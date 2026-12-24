@@ -6,10 +6,6 @@ import SwiftData
 import UIKit
 import os
 
-extension Song {
-    var listeningID: String { (isImported ? "import:" : "bundle:") + songName }
-}
-
 @MainActor
 @Observable
 class AudioPlayerManager: NSObject, AVAudioPlayerDelegate {
@@ -58,8 +54,7 @@ class AudioPlayerManager: NSObject, AVAudioPlayerDelegate {
     @ObservationIgnored private var retainedModelContexts: [ObjectIdentifier: ModelContext] = [:]
     @ObservationIgnored private var playingModelContext: ModelContext?
     @ObservationIgnored private var audioPlayer: (any SongPlayer)?
-    @ObservationIgnored private var loadedSongName: String?
-    @ObservationIgnored private var loadedSource: Bool?
+    @ObservationIgnored private var loadedID: String?
     @ObservationIgnored private var currentIndex: Int?
     @ObservationIgnored private var playbackTimer: Timer?
     @ObservationIgnored private var progressVisible = true
@@ -75,13 +70,14 @@ class AudioPlayerManager: NSObject, AVAudioPlayerDelegate {
     @ObservationIgnored private var importTask: Task<Void, Never>?
     @ObservationIgnored private var pendingImports = 0
     @ObservationIgnored private let playerFactory: ((Song) throws -> AVAudioPlayer)?
-    @ObservationIgnored private let musicDirectory: URL
+    @ObservationIgnored let musicDirectory: URL
     @ObservationIgnored private let managesSystemAudio: Bool
     @ObservationIgnored private let saveChanges: (ModelContext) throws -> Void
 
     typealias ArtworkLoader = @Sendable (_ songName: String, _ url: URL?) async -> UIImage?
 
     static let shared = AudioPlayerManager(positionStore: .standard)
+    nonisolated static let positionKey = "savedPosition"
 
     // Tests can supply their own players.
     init(playerFactory: ((Song) throws -> AVAudioPlayer)? = nil,
@@ -338,23 +334,16 @@ class AudioPlayerManager: NSObject, AVAudioPlayerDelegate {
     }
 
     private struct Track: Hashable {
-        let name: String
-        let imported: Bool
+        let id: String
 
-        init(_ song: Song) {
-            self.init(name: song.songName, imported: song.isImported)
-        }
-
-        init(name: String, imported: Bool) {
-            self.name = name
-            self.imported = imported
-        }
+        init(_ song: Song) { id = song.listeningID }
+        init(id: String) { self.id = id }
     }
 
     /// The active playlist's songs, or the whole library without one.
     func playable(_ library: [Song]) -> [Song] {
         guard let playlist = playlists.active else { return library }
-        let members = library.filter(playlist.contains)
+        let members = playlist.members(of: library)
         return members.isEmpty ? library : members
     }
 
@@ -437,9 +426,13 @@ class AudioPlayerManager: NSObject, AVAudioPlayerDelegate {
     }
 
     private func ordered(_ songs: [Song]) -> [Song] {
-        // SwiftData results are unordered.
+        // SwiftData results are unordered. A playlist has its own order.
         guard songs.first?.modelContext != nil, !isKeepingPreviousQueue else { return songs }
+        let places = Dictionary((playlists.active?.songIDs ?? []).enumerated().map { ($1, $0) },
+                                uniquingKeysWith: { first, _ in first })
         return songs.sorted {
+            let (left, right) = (places[$0.listeningID] ?? .max, places[$1.listeningID] ?? .max)
+            if left != right { return left < right }
             let comparison = $0.title.localizedStandardCompare($1.title)
             return comparison == .orderedSame ? $0.songName < $1.songName : comparison == .orderedAscending
         }
@@ -478,8 +471,8 @@ class AudioPlayerManager: NSObject, AVAudioPlayerDelegate {
     }
 
     private var loadedTrack: Track? {
-        guard audioPlayer != nil, let loadedSongName, let loadedSource else { return nil }
-        return Track(name: loadedSongName, imported: loadedSource)
+        guard audioPlayer != nil, let loadedID else { return nil }
+        return Track(id: loadedID)
     }
 
     private func loadedIndex(in songs: [Song]) -> Int? {
@@ -643,9 +636,8 @@ class AudioPlayerManager: NSObject, AVAudioPlayerDelegate {
     }
 
     public func play(song: Song) {
-        guard let index = songQueue.firstIndex(where: {
-            $0.songName == song.songName && $0.isImported == song.isImported
-        }) else { return }
+        let track = Track(song)
+        guard let index = songQueue.firstIndex(where: { Track($0) == track }) else { return }
         cancelTransition()
         if prepareSong(at: index) { playLoadedSong() }
     }
@@ -733,17 +725,15 @@ class AudioPlayerManager: NSObject, AVAudioPlayerDelegate {
     }
 
     private func savePosition() {
-        guard let positionStore, let loadedSongName, let loadedSource, let audioPlayer else { return }
-        positionStore.set(["name": loadedSongName, "imported": loadedSource, "time": audioPlayer.currentTime],
-                          forKey: "playbackPosition")
+        guard let positionStore, let loadedID, let audioPlayer else { return }
+        positionStore.set(["song": loadedID, "time": audioPlayer.currentTime], forKey: Self.positionKey)
     }
 
     private func restorePosition(from library: [Song]) -> Bool {
         let songs = playable(library)
-        guard let saved = positionStore?.dictionary(forKey: "playbackPosition"),
-              let name = saved["name"] as? String, let imported = saved["imported"] as? Bool,
+        guard let saved = positionStore?.dictionary(forKey: Self.positionKey), let id = saved["song"] as? String,
               let time = saved["time"] as? Double, time.isFinite, time >= 0,
-              let song = songs.first(where: { $0.songName == name && $0.isImported == imported }) else { return false }
+              let song = songs.first(where: { $0.listeningID == id }) else { return false }
         var index = songQueue.firstIndex { $0 === song }
         if index == nil {
             useLibraryQueue(songs)
@@ -808,8 +798,7 @@ class AudioPlayerManager: NSObject, AVAudioPlayerDelegate {
             audioPlayer = prepared
             currentSong = song
             playingModelContext = song.modelContext
-            loadedSongName = song.songName
-            loadedSource = song.isImported
+            loadedID = song.listeningID
             currentIndex = index
             songLength = prepared.duration
             currentTime = prepared.currentTime
@@ -835,8 +824,7 @@ class AudioPlayerManager: NSObject, AVAudioPlayerDelegate {
         audioPlayer?.stop()
         audioPlayer = nil
         recordedPlay = false
-        loadedSongName = nil
-        loadedSource = nil
+        loadedID = nil
         currentSong = nil
         pickedSong = nil
         isLeavingFiller = false
@@ -924,27 +912,26 @@ class AudioPlayerManager: NSObject, AVAudioPlayerDelegate {
             .appendingPathComponent("Music", isDirectory: true)
     }
 
-    nonisolated static func importedURL(named name: String, in directory: URL) -> URL? {
-        guard !name.isEmpty, name != ".", name != "..",
-              !name.contains("/"), !name.contains("\\"), !name.contains("\0") else { return nil }
-        return directory.appendingPathComponent("\(name).mp3")
+    nonisolated static func importedURL(fileName: String, in directory: URL) -> URL? {
+        guard !fileName.isEmpty, fileName != ".", fileName != "..",
+              !fileName.contains("/"), !fileName.contains("\\"), !fileName.contains("\0") else { return nil }
+        return directory.appendingPathComponent(fileName)
     }
 
-    nonisolated private static func bundledURL(named name: String) -> URL? {
-        Bundle.main.url(forResource: name, withExtension: "mp3", subdirectory: "Music")
+    nonisolated private static func bundledURL(fileName: String) -> URL? {
+        let file = fileName as NSString
+        return Bundle.main.url(forResource: file.deletingPathExtension, withExtension: file.pathExtension,
+                               subdirectory: "Music")
     }
 
-    public static func url(for song: Song) -> URL? {
-        url(for: song, in: importedMusicDirectory)
+    static func url(for song: Song, in directory: URL = importedMusicDirectory) -> URL? {
+        url(fileName: song.audioFileName, imported: song.isImported, in: directory)
     }
 
-    static func url(for song: Song, in directory: URL) -> URL? {
-        url(named: song.songName, imported: song.isImported, in: directory)
-    }
-
-    static func url(named name: String, imported: Bool, in directory: URL = importedMusicDirectory) -> URL? {
-        guard imported else { return bundledURL(named: name) }
-        guard let url = importedURL(named: name, in: directory),
+    /// Nil when the file is missing.
+    nonisolated static func url(fileName: String, imported: Bool, in directory: URL = importedMusicDirectory) -> URL? {
+        guard imported else { return bundledURL(fileName: fileName) }
+        guard let url = importedURL(fileName: fileName, in: directory),
               FileManager.default.fileExists(atPath: url.path) else { return nil }
         return url
     }
@@ -958,12 +945,13 @@ class AudioPlayerManager: NSObject, AVAudioPlayerDelegate {
             }
             let files = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
                 .filter { $0.pathExtension.lowercased() == "mp3" }.sorted { $0.lastPathComponent < $1.lastPathComponent }
-            var byName = try existingSongsByName(in: writer)
+            var byName = Dictionary(try writer.fetch(FetchDescriptor<Song>()).map { ($0.songName, $0) },
+                                    uniquingKeysWith: { first, _ in first })
             for file in files {
                 let name = file.deletingPathExtension().lastPathComponent
                 if byName[name] != nil { continue }
-                let song = makeImportedSong(name: name, title: name, artist: "Unknown Artist")
-                song.isImported = false
+                let song = Song(title: name, songName: name, artist: Song.unknownArtist,
+                                locations: [MusicContext.all.storageKey])
                 writer.insert(song)
                 byName[name] = song
             }
@@ -987,12 +975,13 @@ class AudioPlayerManager: NSObject, AVAudioPlayerDelegate {
         importSession = nil
     }
 
-    /// Swaps the library's copy of a skipped duplicate for the file that was picked, keeping its contexts.
+    /// Installs the picked file again over the song it is identical to, which repairs damaged audio and
+    /// reads the tags again. The song keeps its contexts, favorite, playlists and history.
     func replaceDuplicate(_ issue: ImportIssue, modelContext: ModelContext) async {
         guard !isImporting, issue.kind == .duplicate,
               importSession?.issues.contains(issue) == true else { return }
         let outcome = await runImport(from: [issue.source], modelContext: modelContext,
-                                      replacingExisting: true, reports: false)
+                                      replacingExisting: true, target: issue.songID, reports: false)
         guard let index = importSession?.issues.firstIndex(of: issue) else { return }
         if let failure = outcome?.issues.first {
             importSession?.issues[index] = failure
@@ -1006,10 +995,11 @@ class AudioPlayerManager: NSObject, AVAudioPlayerDelegate {
         await runImport(from: urls, modelContext: modelContext, replacingExisting: replacingExisting, reports: true)
     }
 
+    /// `target` is the only song a replacement may touch.
     /// `reports` publishes progress as `importSession`; a replacement leaves the open results alone.
     @discardableResult
     private func runImport(from urls: [URL], modelContext: ModelContext, replacingExisting: Bool,
-                           reports: Bool) async -> ImportSession? {
+                           target: String? = nil, reports: Bool) async -> ImportSession? {
         let previous = importTask
         let generation = importGeneration
         pendingImports += 1
@@ -1018,8 +1008,8 @@ class AudioPlayerManager: NSObject, AVAudioPlayerDelegate {
             await previous?.value
             guard let self, previous == nil || generation == self.importGeneration else { return nil as ImportSession? }
             return await self.performImport(from: urls, container: modelContext.container,
-                                            replacingExisting: replacingExisting, generation: generation,
-                                            reports: reports)
+                                            replacingExisting: replacingExisting, target: target,
+                                            generation: generation, reports: reports)
         }
         importTask = Task { _ = await task.value }
         let session = await withTaskCancellationHandler {
@@ -1067,21 +1057,20 @@ class AudioPlayerManager: NSObject, AVAudioPlayerDelegate {
     }
 
     private func performImport(from urls: [URL], container: ModelContainer, replacingExisting: Bool,
-                               generation: UInt, reports: Bool) async -> ImportSession {
+                               target: String?, generation: UInt, reports: Bool) async -> ImportSession {
         var summary = ImportSummary()
         var session = ImportSession(total: urls.count, isFirst: !hasLibrarySongs) {
             didSet { if reports { importSession = session } }
         }
         if reports { importSession = session }
-        var changedFiles: Set<String> = []
+        var changed: Set<String> = []
         importReport = nil
         var lastUpdate = ContinuousClock.now
         let writer = ModelContext(container)
         writer.autosaveEnabled = false
         do {
             try await Self.prepareDirectory(musicDirectory)
-            var byName = try existingSongsByName(in: writer)
-            var names = Dictionary(grouping: byName.keys) { $0.folding(options: .caseInsensitive, locale: nil) }
+            var index = try await makeIndex(in: writer)
             for source in urls {
                 if lastUpdate.duration(to: .now) >= .milliseconds(100) {
                     await Task.yield()
@@ -1094,62 +1083,86 @@ class AudioPlayerManager: NSObject, AVAudioPlayerDelegate {
                 defer {
                     if !summary.cancelled { session.done += 1 }
                 }
-                func leaveOut(_ reason: String, _ kind: ImportIssue.Kind = .failed, name: String? = nil) {
-                    session.issues.append(ImportIssue(kind: kind, name: name ?? source.lastPathComponent,
-                                                      reason: reason, source: source))
+                func leaveOut(_ reason: String, _ kind: ImportIssue.Kind = .failed, song: Song? = nil) {
+                    session.issues.append(ImportIssue(kind: kind, name: song?.title ?? source.lastPathComponent,
+                                                      reason: reason, source: source, songID: song?.listeningID))
                 }
                 let name = source.deletingPathExtension().lastPathComponent
-                guard source.pathExtension.lowercased() == "mp3",
-                      let destination = Self.importedURL(named: name, in: musicDirectory) else {
-                    summary.fail("\(source.lastPathComponent): Choose an MP3 with a valid filename.")
-                    leaveOut(source.pathExtension.lowercased() == "mp3" ? "Name can't be used" : "Not an MP3")
+                let fileExtension = source.pathExtension.lowercased()
+                guard AudioFile.isSupported(source) else {
+                    summary.fail("\(source.lastPathComponent): This type of file is not supported.")
+                    leaveOut("Not supported")
                     continue
                 }
-                let key = name.folding(options: .caseInsensitive, locale: nil)
-                if let collision = names[key]?.first(where: { $0 != name }) {
-                    summary.fail("\(name): The filename conflicts with “\(collision)”. Rename the file before importing.")
-                    leaveOut("Name is taken by \(byName[collision]?.title ?? collision)")
+                guard Self.importedURL(fileName: name, in: musicDirectory) != nil else {
+                    summary.fail("\(source.lastPathComponent): Rename the file before importing.")
+                    leaveOut("Name can't be used")
                     continue
                 }
-                let existing = byName[name]
-                let staged = musicDirectory.appendingPathComponent(".import-\(UUID().uuidString).mp3")
+                let staged = musicDirectory.appendingPathComponent(".import-\(UUID().uuidString).\(fileExtension)")
+                var installed: URL?
                 var backup: URL?
-                var installed = false
                 do {
-                    let skipExisting = existing?.isImported == true && !replacingExisting
-                    guard let metadata = try await Self.stage(source, as: staged, name: name,
-                                                              skipIfPresent: skipExisting ? destination : nil) else {
-                        summary.skipped += 1
-                        leaveOut("Already here", .duplicate, name: existing?.title)
-                        continue
-                    }
+                    let file = try await Self.stage(source, as: staged)
+                    let identical = await songs(identicalTo: file, in: &index)
                     guard generation == importGeneration, !Task.isCancelled else {
                         Self.removeFile(staged, notes: &summary.notes)
                         summary.cancelled = true
                         break
                     }
+                    let existing: Song?
+                    if let target {
+                        existing = identical.first { $0.listeningID == target }
+                        guard existing != nil else {
+                            throw LibraryFailure("The file is no longer the same as the song.", reason: "The file has changed")
+                        }
+                    } else {
+                        existing = identical.first { isMissingAudio($0) } ?? identical.first
+                            ?? songMissingAudio(named: name, fileExtension: fileExtension, file: file, in: index.songs)
+                    }
+                    if let existing, existing.isImported, !replacingExisting, !isMissingAudio(existing) {
+                        Self.removeFile(staged, notes: &summary.notes)
+                        summary.skipped += 1
+                        leaveOut("Already here", .duplicate, song: existing)
+                        continue
+                    }
+                    var songName = existing?.songName ?? name
+                    var fileName = existing?.audioFileName ?? ""
+                    if existing?.isImported != true {
+                        let free = freeName(for: songName, fileExtension: fileExtension, besides: existing, in: index)
+                        if existing == nil { songName = free }
+                        fileName = "\(free).\(fileExtension)"
+                    }
+                    guard let destination = Self.importedURL(fileName: fileName, in: musicDirectory) else {
+                        throw LibraryFailure("The filename can't be used.", reason: "Name can't be used")
+                    }
                     backup = try await Self.installStagedFile(staged, at: destination)
-                    installed = true
-                    let song = existing ?? makeImportedSong(name: name, title: metadata.title, artist: metadata.artist)
+                    installed = destination
+                    let song = existing ?? Song(title: name, songName: songName, artist: Song.unknownArtist,
+                                                locations: [MusicContext.all.storageKey])
                     if existing == nil { writer.insert(song) }
                     song.isImported = true
-                    song.title = metadata.title
-                    song.artist = metadata.artist
+                    song.fileName = fileName
+                    song.title = file.title ?? song.title
+                    song.artist = file.artist ?? song.artist ?? Song.unknownArtist
+                    song.describe(with: file)
                     try saveChanges(writer)
-                    byName[name] = song
-                    names[key] = [name]
-                    changedFiles.insert(name)
-                    session.added.append(.init(name: name, title: song.title, artist: song.artist ?? "Unknown artist"))
+                    if existing != nil { CoverArt.forget(fileName) }
+                    index.add(song, hash: file.contentHash)
+                    changed.insert(song.listeningID)
+                    session.added.append(.init(name: songName, fileName: fileName, title: song.title,
+                                               artist: song.artist ?? "Unknown artist"))
                     if existing == nil { summary.imported += 1 } else { summary.replaced += 1 }
                     if let backup { Self.removeFile(backup, notes: &summary.notes) }
-                    if let warning = metadata.warning, !summary.notes.contains(warning) { summary.notes.append(warning) }
+                    let warning = "Audio imported; tags could not be read."
+                    if file.tagsFailed, !summary.notes.contains(warning) { summary.notes.append(warning) }
                 } catch {
                     let message = "\(name): \(error.localizedDescription) Try importing again."
-                    if installed {
+                    if let installed {
                         writer.rollback()
-                        do { try Self.restoreFile(at: destination, backup: backup) }
+                        do { try Self.restoreFile(at: installed, backup: backup) }
                         catch {
-                            let note = "Recovery failed: \(error.localizedDescription). Keep \(backup?.lastPathComponent ?? destination.lastPathComponent) for recovery."
+                            let note = "Recovery failed: \(error.localizedDescription). Keep \(backup?.lastPathComponent ?? installed.lastPathComponent) for recovery."
                             summary.notes.append(note)
                             summary.problems.append(note)
                         }
@@ -1157,12 +1170,12 @@ class AudioPlayerManager: NSObject, AVAudioPlayerDelegate {
                     Self.removeFile(staged, notes: &summary.notes)
                     summary.fail(message, recovery: (error as? LibraryFailure)?.recovery == true)
                     leaveOut((error as? LibraryFailure)?.reason ?? "Couldn't be saved")
-                    if installed { byName = try existingSongsByName(in: writer) }
+                    if installed != nil { index = try await makeIndex(in: writer) }
                 }
             }
             if summary.imported + summary.replaced > 0 {
                 let songs = try writer.fetch(FetchDescriptor<Song>())
-                let reloadCurrentSong = changedFiles.contains(loadedSongName ?? "")
+                let reloadCurrentSong = loadedID.map(changed.contains) ?? false
                 let wasPlaying = !isPaused
                 cancelTransition()
                 resolveQueue(context: currentContext, shuffle: isShuffled, songs: songs)
@@ -1179,53 +1192,113 @@ class AudioPlayerManager: NSObject, AVAudioPlayerDelegate {
         return session
     }
 
-    private func makeImportedSong(name: String, title: String, artist: String) -> Song {
-        let song = Song(title: title, songName: name, artist: artist,
-                        locations: [MusicContext.all.storageKey], populationMin: 0,
-                        populationMax: 10_000_000, isImported: true)
-        // Song's initializer removes every ".mp3", so restore the exact name.
-        song.songName = name
+    /// What the library already holds, for telling duplicates from new songs that share a name.
+    private struct LibraryIndex {
+        var songs: [Song] = []
+        var byHash: [String: [Song]] = [:]
+        /// Songs without a saved hash, by file size. Only a file of the same size can be identical.
+        var unhashed: [Int: [(song: Song, url: URL)]] = [:]
+        /// Every song and file name in use, ignoring case.
+        var names: Set<String> = []
+
+        static func key(_ name: String) -> String {
+            name.precomposedStringWithCanonicalMapping.folding(options: .caseInsensitive, locale: nil)
+        }
+
+        static func keys(of song: Song) -> [String] {
+            [key(song.songName), key((song.audioFileName as NSString).deletingPathExtension)]
+        }
+
+        mutating func add(_ song: Song, hash: String?) {
+            if !songs.contains(where: { $0 === song }) { songs.append(song) }
+            names.formUnion(Self.keys(of: song))
+            if let hash, byHash[hash]?.contains(where: { $0 === song }) != true { byHash[hash, default: []].append(song) }
+        }
+    }
+
+    private func makeIndex(in context: ModelContext) async throws -> LibraryIndex {
+        var index = LibraryIndex()
+        let songs = try context.fetch(FetchDescriptor<Song>())
+        index.songs = songs
+        var unhashed: [(song: Song, url: URL)] = []
+        for song in songs {
+            index.names.formUnion(LibraryIndex.keys(of: song))
+            if let hash = song.contentHash {
+                index.byHash[hash, default: []].append(song)
+            } else if let url = Self.url(for: song, in: musicDirectory) {
+                unhashed.append((song, url))
+            }
+        }
+        let sizes = await AudioFile.sizes(of: unhashed.map { $0.url })
+        for (entry, size) in zip(unhashed, sizes) {
+            if let size { index.unhashed[size, default: []].append(entry) }
+        }
+        return index
+    }
+
+    /// Songs with the same audio, byte for byte. Imported songs come first.
+    private func songs(identicalTo file: AudioFile, in index: inout LibraryIndex) async -> [Song] {
+        for (song, url) in index.unhashed.removeValue(forKey: file.size) ?? [] {
+            do {
+                let hash = try await AudioFile.hash(of: url)
+                index.add(song, hash: hash)
+            } catch {
+                Log.library.error("Could not compare a song: \(error.localizedDescription, privacy: .private)")
+            }
+        }
+        // A repaired song can still be listed under the hash of its old audio.
+        let identical = (index.byHash[file.contentHash] ?? []).filter { ($0.contentHash ?? file.contentHash) == file.contentHash }
+        return identical.filter(\.isImported) + identical.filter { !$0.isImported }
+    }
+
+    private func isMissingAudio(_ song: Song) -> Bool {
+        Self.url(for: song, in: musicDirectory) == nil
+    }
+
+    /// The song this file was imported as before its audio went missing. The tags must agree as well,
+    /// because another album can use the same file name.
+    private func songMissingAudio(named name: String, fileExtension: String, file: AudioFile, in songs: [Song]) -> Song? {
+        guard let song = songs.first(where: { $0.songName == name }), isMissingAudio(song),
+              (song.audioFileName as NSString).pathExtension == fileExtension,
+              song.title == file.title ?? name,
+              song.artist ?? Song.unknownArtist == file.artist ?? Song.unknownArtist,
+              song.album == nil || song.album == file.album else { return nil }
         return song
     }
 
-    private func existingSongsByName(in context: ModelContext) throws -> [String: Song] {
-        let songs = try context.fetch(FetchDescriptor<Song>())
-        return Dictionary(songs.map { ($0.songName, $0) }, uniquingKeysWith: { first, _ in first })
+    /// The name itself, or the first of "name 2", "name 3" that no song and no file has.
+    private func freeName(for name: String, fileExtension: String, besides song: Song?, in index: LibraryIndex) -> String {
+        let taken = index.names.subtracting(song.map { LibraryIndex.keys(of: $0) } ?? [])
+        func isFree(_ candidate: String) -> Bool {
+            let fileName = "\(candidate).\(fileExtension)"
+            return !taken.contains(LibraryIndex.key(candidate))
+                && !FileManager.default.fileExists(atPath: musicDirectory.appendingPathComponent(fileName).path)
+                && (song != nil || Self.bundledURL(fileName: "\(candidate).mp3") == nil)
+        }
+        var candidate = name
+        var number = 2
+        while !isFree(candidate) {
+            candidate = "\(name) \(number)"
+            number += 1
+        }
+        return candidate
     }
 
     nonisolated private static func prepareDirectory(_ directory: URL) async throws {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     }
 
-    nonisolated private static func stage(_ source: URL, as staged: URL, name: String, skipIfPresent: URL?) async throws
-        -> (title: String, artist: String, warning: String?)? {
-        if let skipIfPresent, FileManager.default.fileExists(atPath: skipIfPresent.path) { return nil }
+    nonisolated private static func stage(_ source: URL, as staged: URL) async throws -> AudioFile {
         let accessing = source.startAccessingSecurityScopedResource()
         defer { if accessing { source.stopAccessingSecurityScopedResource() } }
         do { try coordinatedCopy(from: source, to: staged) }
         catch { throw LibraryFailure(error.localizedDescription, reason: "Can't be opened") }
-        let player: AVAudioPlayer
-        do { player = try AVAudioPlayer(contentsOf: staged) }
-        catch { throw LibraryFailure(error.localizedDescription, reason: "Can't be played") }
-        guard player.prepareToPlay(), player.duration > 0 else {
-            throw LibraryFailure("This file is not playable audio.", reason: "Can't be played")
-        }
-        return await readMetadata(at: staged, fallback: name)
-    }
-
-    nonisolated private static func readMetadata(at url: URL, fallback: String) async
-        -> (title: String, artist: String, warning: String?) {
         do {
-            let metadata = try await AVURLAsset(url: url).load(.commonMetadata)
-            var title = fallback
-            var artist = "Unknown Artist"
-            if let item = AVMetadataItem.metadataItems(from: metadata, filteredByIdentifier: .commonIdentifierTitle).first,
-               let value = try await item.load(.stringValue), !value.isEmpty { title = value }
-            if let item = AVMetadataItem.metadataItems(from: metadata, filteredByIdentifier: .commonIdentifierArtist).first,
-               let value = try await item.load(.stringValue), !value.isEmpty { artist = value }
-            return (title, artist, nil)
+            let player = try AVAudioPlayer(contentsOf: staged)
+            guard player.prepareToPlay(), player.duration > 0 else { throw CocoaError(.fileReadCorruptFile) }
+            return try await AudioFile.read(at: staged)
         } catch {
-            return (fallback, "Unknown Artist", "Audio imported; tags could not be read, so the filename is used.")
+            throw LibraryFailure(error.localizedDescription, reason: "Can't be played")
         }
     }
 
@@ -1295,8 +1368,9 @@ class AudioPlayerManager: NSObject, AVAudioPlayerDelegate {
         var destination: URL?
         do {
             let songs = try writer.fetch(FetchDescriptor<Song>())
-            guard let stored = songs.first(where: { $0.songName == song.songName }), stored.isImported,
-                  let file = Self.importedURL(named: stored.songName, in: musicDirectory) else {
+            let deletedID = song.listeningID
+            guard let stored = songs.first(where: { $0.listeningID == deletedID }), stored.isImported,
+                  let file = Self.importedURL(fileName: stored.audioFileName, in: musicDirectory) else {
                 throw LibraryFailure("Only imported songs can be removed. Reopen My Music and retry.")
             }
             destination = file
@@ -1305,18 +1379,21 @@ class AudioPlayerManager: NSObject, AVAudioPlayerDelegate {
                 try FileManager.default.moveItem(at: file, to: staged)
                 recovery = staged
             }
-            let restoresBundle = Self.bundledURL(named: stored.songName) != nil
-            let deletedID = stored.listeningID
+            let bundledName = "\(stored.songName).mp3"
+            let restoresBundle = Self.bundledURL(fileName: bundledName) != nil
             if restoresBundle {
                 stored.isImported = false
                 stored.title = stored.songName
-                stored.artist = "Unknown Artist"
+                stored.artist = Song.unknownArtist
+                stored.fileName = bundledName
+                stored.clearDescription()
             } else {
                 writer.delete(stored)
             }
             try saveChanges(writer)
             history.forget(deletedID)
             playlists.forget(deletedID)
+            CoverArt.forget(file.lastPathComponent)
             var notes: [String] = []
             if let recovery { Self.removeFile(recovery, notes: &notes) }
             importReport = ([restoresBundle ? "Imported copy removed; the bundled song and its tags were kept." : "Song deleted. Import the original file to add it again."] + notes).joined(separator: "\n")

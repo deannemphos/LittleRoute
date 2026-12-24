@@ -1,9 +1,10 @@
 import SwiftUI
 import UIKit
 
-/// A round album cover, read from the MP3. Songs without one share the placeholder covers.
+/// A round album cover, read from the audio file. Songs without one share the placeholder covers.
 struct Cover: View {
     private let songName: String?
+    private let fileName: String?
     private let isImported: Bool
     private let size: CGFloat
     private let spinning: Bool
@@ -13,7 +14,7 @@ struct Cover: View {
     @State private var artwork: LoadedArtwork?
 
     private struct ArtworkRequest: Equatable {
-        let songName: String
+        let fileName: String
         let isImported: Bool
         let maxPixelSize: Int
     }
@@ -24,20 +25,22 @@ struct Cover: View {
     }
 
     init(song: Song?, size: CGFloat, spinning: Bool = false) {
-        self.init(songName: song?.songName, isImported: song?.isImported ?? false, size: size, spinning: spinning)
+        self.init(songName: song?.songName, fileName: song?.audioFileName, isImported: song?.isImported ?? false,
+                  size: size, spinning: spinning)
     }
 
-    init(songName: String?, isImported: Bool, size: CGFloat, spinning: Bool = false) {
+    init(songName: String?, fileName: String?, isImported: Bool, size: CGFloat, spinning: Bool = false) {
         self.songName = songName
+        self.fileName = fileName
         self.isImported = isImported
         self.size = size
         self.spinning = spinning
     }
 
     private var artworkRequest: ArtworkRequest? {
-        guard let songName, size.isFinite, size > 0 else { return nil }
+        guard let fileName, size.isFinite, size > 0 else { return nil }
         return ArtworkRequest(
-            songName: songName,
+            fileName: fileName,
             isImported: isImported,
             maxPixelSize: Int(min(4096, (size * displayScale).rounded(.up)))
         )
@@ -66,7 +69,7 @@ struct Cover: View {
     @MainActor
     private func loadArtwork(for request: ArtworkRequest?) async {
         guard let request, artwork?.request != request else { return }
-        let url = AudioPlayerManager.url(named: request.songName, imported: request.isImported)
+        let url = AudioPlayerManager.url(fileName: request.fileName, imported: request.isImported)
         let image = await CoverArt.embedded(at: url, maxPixelSize: request.maxPixelSize)
         guard !Task.isCancelled, request == artworkRequest else { return }
         artwork = LoadedArtwork(request: request, image: image)

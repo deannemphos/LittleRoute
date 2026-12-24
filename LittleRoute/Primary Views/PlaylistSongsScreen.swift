@@ -8,11 +8,13 @@ struct PlaylistSongsScreen: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Query(sort: LibrarySort.title.descriptors) private var library: [Song]
-    @State private var selection: Set<String> = []
+    /// In the order they were tapped, which is the order they are added in.
+    @State private var selection: [String] = []
 
     var body: some View {
         let playlist = audio.playlists[playlistID]
-        let songs = library.filter { $0.isImported && playlist?.contains($0) == false }
+        let members = Set(playlist?.songIDs ?? [])
+        let songs = library.filter { playlist != nil && $0.isImported && !members.contains($0.listeningID) }
         VStack(spacing: 0) {
             ScreenHeader(title: selection.isEmpty ? "Add songs" : "\(selection.count)", onBack: { dismiss() })
             ScrollView {
@@ -44,7 +46,9 @@ struct PlaylistSongsScreen: View {
     private func row(_ song: Song) -> some View {
         let isSelected = selection.contains(song.listeningID)
         return Button {
-            withAnimation(reduceMotion ? nil : .snappy) { _ = selection.formSymmetricDifference([song.listeningID]) }
+            withAnimation(reduceMotion ? nil : .snappy) {
+                if isSelected { selection.removeAll { $0 == song.listeningID } } else { selection.append(song.listeningID) }
+            }
         } label: {
             ListRow(title: song.title, detail: song.artist ?? "Unknown artist") {
                 Cover(song: song, size: Size.hit)

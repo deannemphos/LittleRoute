@@ -10,6 +10,8 @@ struct ImportIssue: Identifiable, Equatable {
     let reason: String
     /// The picked file, kept so a duplicate can still replace the copy in the library.
     let source: URL
+    /// The `Song.listeningID` a duplicate matched.
+    var songID: String?
 }
 
 /// One import, from the first file to the moment its results are dismissed.
@@ -17,6 +19,7 @@ struct ImportSession: Equatable {
     struct Track: Equatable {
         /// The song's `songName`.
         let name: String
+        let fileName: String
         let title: String
         let artist: String
     }

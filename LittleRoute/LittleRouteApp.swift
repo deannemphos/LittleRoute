@@ -63,6 +63,14 @@ struct LittleRouteApp: App {
         let (container, health) = Self.makeModelContainer()
         sharedModelContainer = container
         storeHealth = health
+        let audio = AudioPlayerManager.shared
+        if health.isDegraded {
+            // Saving now would hide what is waiting to be converted once the library opens again.
+            audio.history = ListeningHistory(store: nil)
+            audio.playlists = PlaylistStore(store: nil)
+        } else if PlaylistStore.isUnreadable(in: .standard) {
+            audio.reportLibraryProblem("Your playlists can't be read. A copy is kept on this iPhone.")
+        }
 
         let handler = LocationHandler()
         let detector: ContextDetector
@@ -78,11 +86,11 @@ struct LittleRouteApp: App {
         #else
         detector = ContextDetector(poiProvider: handler, weatherProvider: WeatherKitProvider())
         #endif
-        let coordinator = PlaybackCoordinator(detector: detector, audio: AudioPlayerManager.shared, location: handler,
+        let coordinator = PlaybackCoordinator(detector: detector, audio: audio, location: handler,
                                               modelContext: container.mainContext, storeHealth: health)
         #if DEBUG
         if SampleLibrary.isRequested {
-            SampleLibrary.install(in: container.mainContext, audio: AudioPlayerManager.shared)
+            SampleLibrary.install(in: container.mainContext, audio: audio)
         }
         #endif
         _locationHandler = State(initialValue: handler)
@@ -93,7 +101,7 @@ struct LittleRouteApp: App {
     // Opens the library, or an empty in-memory store if that fails.
     // The failed store is left on disk so it can still be recovered.
     private static func makeModelContainer() -> (ModelContainer, ModelStoreHealth) {
-        let schema = Schema(versionedSchema: SongSchemaV5.self)
+        let schema = Schema(versionedSchema: SongSchemaV6.self)
 
         do {
             #if DEBUG
@@ -106,9 +114,11 @@ struct LittleRouteApp: App {
             }
             #endif
             let onDisk = ModelConfiguration(schema: schema, isStoredInMemoryOnly: false)
+            LibraryUpgrade.backUpStore(at: onDisk.url, defaults: .standard)
             let container = try ModelContainer(for: schema,
                                                migrationPlan: SongMigrationPlan.self,
                                                configurations: [onDisk])
+            try LibraryUpgrade.finish(in: container, defaults: .standard)
             return (container, .onDisk)
         } catch {
             let failure = error as NSError
@@ -153,6 +163,10 @@ struct LittleRouteApp: App {
                     if current.enabled && !current.inBackground && current.authorization == .notDetermined {
                         locationHandler.requestLocationAuthorization()
                     }
+                }
+                .task(priority: .utility) {
+                    guard !PlaybackCoordinator.isTesting, !storeHealth.isDegraded else { return }
+                    await LibraryBackfill.run(in: sharedModelContainer.mainContext, audio: .shared)
                 }
                 #if DEBUG
                 .task {

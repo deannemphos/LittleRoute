@@ -1,6 +1,5 @@
 import SwiftUI
 import SwiftData
-import UniformTypeIdentifiers
 
 enum Route: Hashable {
     case library, queue, imported
@@ -8,7 +7,7 @@ enum Route: Hashable {
     case playlistSongs(Playlist.ID)
 }
 
-/// Opens the system file picker for MP3s from any page of a `RouteStack`.
+/// Opens the system file picker for audio from any page of a `RouteStack`.
 @MainActor
 @Observable
 final class MusicPicker {
@@ -46,7 +45,7 @@ struct RouteStack<Root: View>: View {
             }
         }
         .environment(\.musicPicker, picker)
-        .fileImporter(isPresented: $picker.isPresented, allowedContentTypes: [.mp3], allowsMultipleSelection: true) { result in
+        .fileImporter(isPresented: $picker.isPresented, allowedContentTypes: AudioFile.types, allowsMultipleSelection: true) { result in
             switch result {
             case .success(let urls):
                 guard !storeHealth.isDegraded else { return }

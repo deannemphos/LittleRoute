@@ -12,12 +12,22 @@ struct SongRow: View {
         ListRow(title: song.title, detail: song.artist ?? "Unknown artist") {
             Cover(song: song, size: Size.hit, spinning: isCurrent && isPlaying)
         } trailing: {
-            if showsContexts && !typeSize.isAccessibilitySize {
-                HStack(spacing: -3) {
-                    ForEach(song.taggedContexts.prefix(5), id: \.self) { context in
-                        Circle().fill(context.palette[keyPath: context.palette.fill(on: palette)]).frame(width: 12, height: 12)
+            if !typeSize.isAccessibilitySize {
+                HStack(spacing: Space.m) {
+                    if showsContexts {
+                        HStack(spacing: -3) {
+                            ForEach(song.taggedContexts.prefix(5), id: \.self) { context in
+                                Circle().fill(context.palette[keyPath: context.palette.fill(on: palette)])
+                                    .frame(width: 12, height: 12)
+                            }
+                        }
+                    }
+                    if let length {
+                        Text(length.formatted(.time(pattern: length < .seconds(3_600) ? .minuteSecond : .hourMinuteSecond)))
+                            .type(.time).modifier(SubInk())
                     }
                 }
+                .fixedSize()
             }
         }
         .accessibilityElement(children: .ignore)
@@ -25,8 +35,13 @@ struct SongRow: View {
         .accessibilityValue(spokenValue)
     }
 
+    private var length: Duration? { song.duration.map { .seconds($0.rounded()) } }
+
     private var spokenValue: String {
         var parts = isCurrent ? [isPlaying ? "Now playing" : "Current song"] : []
+        if let length {
+            parts.append(length.formatted(.units(allowed: [.hours, .minutes, .seconds], width: .wide)))
+        }
         if showsContexts {
             let names = song.taggedContexts.map(\.displayName)
             parts.append(names.isEmpty ? "No contexts" : names.formatted())

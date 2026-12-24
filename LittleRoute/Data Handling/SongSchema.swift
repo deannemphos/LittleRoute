@@ -145,10 +145,41 @@ enum SongSchemaV4: VersionedSchema {
 }
 
 // MARK: - V5: songName is unique
-// The current version, so it uses the live Song.
 enum SongSchemaV5: VersionedSchema {
 
     static var versionIdentifier: Schema.Version { Schema.Version(5, 0, 0) }
+
+    static var models: [any PersistentModel.Type] {
+        [Self.Song.self]
+    }
+
+    @Model
+    final class Song {
+        var title: String
+        @Attribute(.unique) var songName: String
+        var artist: String? = nil
+        var locations: [String]
+        var populationMin: Int = 0
+        var populationMax: Int = 1000000000
+        var isImported: Bool = false
+
+        init(title: String, songName: String, artist: String?, locations: [String], populationMin: Int?, populationMax: Int?, isImported: Bool = false) {
+            self.title = title
+            self.songName = songName.replacingOccurrences(of: ".mp3", with: "")
+            self.artist = artist
+            self.locations = locations
+            self.populationMin = populationMin ?? self.populationMin
+            self.populationMax = populationMax ?? self.populationMax
+            self.isImported = isImported
+        }
+    }
+}
+
+// MARK: - V6: uuid, fileName and details read from the audio added, population removed
+// The current version, so it uses the live Song.
+enum SongSchemaV6: VersionedSchema {
+
+    static var versionIdentifier: Schema.Version { Schema.Version(6, 0, 0) }
 
     static var models: [any PersistentModel.Type] {
         [Song.self]
@@ -159,11 +190,12 @@ enum SongSchemaV5: VersionedSchema {
 enum SongMigrationPlan: SchemaMigrationPlan {
 
     static var schemas: [any VersionedSchema.Type] {
-        [SongSchemaV1.self, SongSchemaV2.self, SongSchemaV4.self, SongSchemaV5.self]
+        [SongSchemaV1.self, SongSchemaV2.self, SongSchemaV4.self, SongSchemaV5.self,
+         SongSchemaV6.self]
     }
 
     static var stages: [MigrationStage] {
-        [migrateV1toV2, migrateV2toV4, migrateV4toV5]
+        [migrateV1toV2, migrateV2toV4, migrateV4toV5, migrateV5toV6]
     }
 
     static let migrateV1toV2 = MigrationStage.lightweight(
@@ -190,6 +222,17 @@ enum SongMigrationPlan: SchemaMigrationPlan {
             try Self.collapseDuplicateSongNames(in: context)
         },
         didMigrate: nil
+    )
+
+    // A default UUID would give every row the same one, so rows are identified afterwards.
+    // The app does this again at launch, because an interrupted stage does not run twice.
+    static let migrateV5toV6 = MigrationStage.custom(
+        fromVersion: SongSchemaV5.self,
+        toVersion: SongSchemaV6.self,
+        willMigrate: nil,
+        didMigrate: { context in
+            try LibraryUpgrade.identifySongs(in: context)
+        }
     )
 
     // MARK: - V4 to V5: one row per songName
