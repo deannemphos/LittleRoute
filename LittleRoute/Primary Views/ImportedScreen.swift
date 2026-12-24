@@ -8,6 +8,7 @@ struct ImportedScreen: View {
     @Environment(\.musicPicker) private var musicPicker
     @Environment(\.modelContext) private var modelContext
     @Query private var library: [Song]
+    @State private var suggestions = ContextSuggestions()
 
     var body: some View {
         let session = audio.importSession
@@ -50,6 +51,7 @@ struct ImportedScreen: View {
             .padding(.bottom, 56)
         }
         .screen(.paper)
+        .task(id: added.count) { await suggestions.find(for: added, in: audio.musicDirectory) }
         .onDisappear(perform: audio.clearImportSession)
     }
 

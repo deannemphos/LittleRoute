@@ -4,7 +4,7 @@ import SwiftUI
 struct Icon: View {
     enum Name: String, CaseIterable {
         case add, back, check, close, contexts, down, earbuds, filter, library, locate, lock, pause, play, queue
-        case `repeat`, repeatOne, replace, rewind, search, select, settings, shuffle, skip, speaker, up
+        case `repeat`, repeatOne, replace, rewind, search, select, settings, shuffle, skip, speaker, suggest, up
     }
 
     let name: Name
@@ -88,7 +88,7 @@ private extension Icon.Name {
         case .skip: [.right]
         case .rewind, .back: [.left]
         case .add, .close: [.quarterTurn]
-        case .filter, .play, .pause, .lock, .search, .select, .contexts: [.press]
+        case .filter, .play, .pause, .lock, .search, .select, .contexts, .suggest: [.press]
         case .check, .down, .up, .earbuds, .speaker, .replace, .locate: [.still]
         }
     }
