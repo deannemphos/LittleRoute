@@ -12,8 +12,7 @@ struct ContextHoldTests {
     ]
 
     private static func song(_ name: String, _ context: MusicContext) -> Song {
-        Song(title: name, songName: name, artist: "Test", locations: [context.storageKey],
-             populationMin: 0, populationMax: 1)
+        Song(title: name, songName: name, artist: "Test", locations: [context.storageKey])
     }
 
     private func withPlayer(_ use: @MainActor (AudioPlayerManager, UserDefaults) async throws -> Void) async throws {

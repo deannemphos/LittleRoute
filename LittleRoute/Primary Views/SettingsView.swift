@@ -268,7 +268,7 @@ private struct StorageSection: View {
             let files = try FileManager.default.contentsOfDirectory(
                 at: AudioPlayerManager.importedMusicDirectory, includingPropertiesForKeys: [.fileSizeKey],
                 options: .skipsHiddenFiles
-            ).filter { $0.pathExtension.lowercased() == "mp3" }
+            ).filter(AudioFile.isSupported)
             guard !files.isEmpty else { return "No imports" }
             let bytes = try files.reduce(Int64(0)) {
                 $0 + Int64(try $1.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0)

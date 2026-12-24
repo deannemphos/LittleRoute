@@ -4,7 +4,7 @@ import MediaPlayer
 import UIKit
 import os
 
-/// Album art read from the MP3, and the placeholder covers for songs without any.
+/// Album art read from the audio file, and the placeholder covers for songs without any.
 enum CoverArt {
     private static let placeholders = ["ferry", "gravel", "harbor", "nightbus", "orchard",
                                        "peach", "postcard", "static", "sundial", "tidewater"]
@@ -27,20 +27,28 @@ enum CoverArt {
         MPMediaItemArtwork(boundsSize: image.size) { _ in image }
     }
 
-    static func embedded(at url: URL?, maxPixelSize: Int) async -> UIImage? {
-        guard let url else { return nil }
+    static func embedded(at url: URL?, maxPixelSize: Int, cache: ArtworkCache = .shared) async -> UIImage? {
+        guard let url, let key = ArtworkCache.Key(url: url, pixels: maxPixelSize) else { return nil }
+        if let entry = cache.entry(for: key) { return entry.image }
         do {
             let metadata = try await AVURLAsset(url: url).load(.metadata)
             try Task.checkCancellation()
             let items = AVMetadataItem.metadataItems(from: metadata, filteredByIdentifier: .commonIdentifierArtwork)
-            guard let item = items.first, let data = try await item.load(.dataValue) else { return nil }
+            guard let item = items.first, let data = try await item.load(.dataValue) else {
+                cache.store(nil, for: key)
+                return nil
+            }
             try Task.checkCancellation()
-            return downsample(data, maxPixelSize: maxPixelSize)
+            guard let image = downsample(data, maxPixelSize: maxPixelSize) else { return nil }
+            cache.store(image, for: key)
+            return image
         } catch {
             if !(error is CancellationError) { Log.playback.debug("Artwork unavailable; using a placeholder cover") }
             return nil
         }
     }
+
+    static func forget(_ fileName: String) { ArtworkCache.shared.forget(fileName) }
 
     private static func downsample(_ data: Data, maxPixelSize: Int) -> UIImage? {
         guard let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),

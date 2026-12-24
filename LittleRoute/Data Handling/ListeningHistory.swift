@@ -1,6 +1,9 @@
 import Foundation
 
+/// Favorites and recent plays, as `Song.listeningID`s.
 struct ListeningHistory {
+    static let favoritesKey = "favoriteSongIDs"
+    static let playsKey = "recentSongIDs"
     private let store: UserDefaults?
     private(set) var favorites: Set<String>
     private(set) var plays: [String]
@@ -8,30 +11,30 @@ struct ListeningHistory {
 
     init(store: UserDefaults?) {
         self.store = store
-        favorites = Set(store?.stringArray(forKey: "favoriteTracks") ?? [])
-        plays = Array((store?.stringArray(forKey: "recentPlays") ?? []).prefix(Self.limit))
+        favorites = Set(store?.stringArray(forKey: Self.favoritesKey) ?? [])
+        plays = Array((store?.stringArray(forKey: Self.playsKey) ?? []).prefix(Self.limit))
     }
 
     mutating func toggleFavorite(_ id: String) {
         favorites.formSymmetricDifference([id])
-        store?.set(Array(favorites), forKey: "favoriteTracks")
+        store?.set(Array(favorites), forKey: Self.favoritesKey)
     }
 
     mutating func record(_ id: String) {
         plays.insert(id, at: 0)
         if plays.count > Self.limit { plays.removeLast() }
-        store?.set(plays, forKey: "recentPlays")
+        store?.set(plays, forKey: Self.playsKey)
     }
 
     mutating func forget(_ id: String) {
         if favorites.contains(id) { toggleFavorite(id) }
         plays.removeAll { $0 == id }
-        store?.set(plays, forKey: "recentPlays")
+        store?.set(plays, forKey: Self.playsKey)
     }
 
     mutating func clearPlays() {
         plays.removeAll()
-        store?.removeObject(forKey: "recentPlays")
+        store?.set(plays, forKey: Self.playsKey)
     }
 
     func shuffled<T>(_ tracks: [T], current: String? = nil, id: (T) -> String) -> [T] {

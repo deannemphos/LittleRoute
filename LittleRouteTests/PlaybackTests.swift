@@ -44,9 +44,14 @@ private final class RejectingPreparePlayer: AVAudioPlayer {
 @MainActor
 @Suite(.serialized)
 struct PlaybackTests {
+    /// Equal names are the same song, as if fetched again.
+    private static var ids: [String: UUID] = [:]
+
     private func song(_ name: String, contexts: [MusicContext] = [.all]) -> Song {
-        Song(title: name, songName: name, artist: "Test Artist",
-             locations: contexts.map(\.storageKey), populationMin: 0, populationMax: 1_000_000)
+        let id = Self.ids[name] ?? UUID()
+        Self.ids[name] = id
+        return Song(uuid: id, title: name, songName: name, artist: "Test Artist",
+             locations: contexts.map(\.storageKey))
     }
 
     private func songs(_ names: String..., contexts: [MusicContext] = [.all]) -> [Song] {
@@ -239,7 +244,7 @@ struct PlaybackTests {
         #expect(manager.playbackError != nil)
     }
 
-    @Test func savedPositionRestoresOnlyMatchingSourceAndNeverAutoplays() throws {
+    @Test func savedPositionRestoresOnlyTheSameSongAndNeverAutoplays() throws {
         let suite = UUID().uuidString
         let store = try #require(UserDefaults(suiteName: suite))
         defer { store.removePersistentDomain(forName: suite) }
@@ -259,8 +264,7 @@ struct PlaybackTests {
         #expect(restored.currentSong?.songName == "b")
         #expect(restored.currentTime == 3)
         stop(restored)
-        let replacement = song("b")
-        replacement.isImported = true
+        let replacement = Song(title: "b", songName: "b", artist: nil, locations: ["all"])
         let changed = restoredManager([song("a"), replacement])
         #expect(changed.currentSong?.songName == "a")
         #expect(changed.currentTime == 0)
@@ -830,7 +834,7 @@ struct PlaybackTests {
 struct SongContextTagTests {
     private func makeSong(locations: [String]) -> Song {
         Song(title: "t", songName: "t", artist: nil,
-             locations: locations, populationMin: nil, populationMax: nil)
+             locations: locations)
     }
 
     @Test func theStoredKeyIsNotTheDisplayedLabel() {

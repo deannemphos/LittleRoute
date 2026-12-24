@@ -21,7 +21,8 @@ struct ImportDisc: View {
                 .offset(y: size < 100 ? 0 : -6 * unit)
                 .rotationEffect(.degrees(session.progress * 360))
             if let last = session.added.last {
-                Cover(songName: last.name, isImported: true, size: size * Size.map / Size.record)
+                Cover(songName: last.name, fileName: last.fileName, isImported: true,
+                      size: size * Size.map / Size.record)
             } else {
                 Circle().fill(palette.ground).frame(width: 24 * unit, height: 24 * unit)
             }

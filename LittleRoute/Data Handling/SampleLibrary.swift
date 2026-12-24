@@ -57,13 +57,18 @@ enum SampleLibrary {
     @MainActor
     static func importFiles(into modelContext: ModelContext, audio: AudioPlayerManager) async {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("SampleImports", isDirectory: true)
-        let titles = hasLibrary ? ["Low Cloud Hotel", "Third Encore", "Salt on the Dash", "Window Seat", "Slow Ferry"]
-            : samples.map(\.title)
+        // Lengths differ because equal silence would be a duplicate. Slow Ferry is one on purpose.
+        let files = hasLibrary ? [("Low Cloud Hotel", 180), ("Third Encore", 181), ("Salt on the Dash", 182),
+                                  ("Window Seat", 183), ("Slow Ferry", 231)]
+            : samples.map { ($0.title, $0.seconds) }
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            let songs = titles.map { folder.appendingPathComponent("\($0).mp3") }
-            for song in songs { try silence(seconds: 180).write(to: song) }
-            let other = folder.appendingPathComponent("Harbour demo.wav")
+            let songs = try files.map { title, seconds in
+                let song = folder.appendingPathComponent("\(title).mp3")
+                try silence(seconds: seconds).write(to: song)
+                return song
+            }
+            let other = folder.appendingPathComponent("Harbour demo.ogg")
             try Data().write(to: other)
             await audio.importSongs(from: [other] + songs, modelContext: modelContext)
         } catch {
@@ -85,15 +90,15 @@ enum SampleLibrary {
                     try silence(seconds: sample.seconds).write(to: file)
                 }
                 let song = Song(title: sample.title, songName: sample.title, artist: sample.artist,
-                                locations: sample.contexts.components(separatedBy: " "),
-                                populationMin: nil, populationMax: nil, isImported: true)
+                                locations: sample.contexts.components(separatedBy: " "), isImported: true)
+                song.duration = Double(sample.seconds)
                 modelContext.insert(song)
                 return song
             }
             try modelContext.save()
             let context = requestedContext ?? .beach
             audio.playlists = PlaylistStore(store: nil)
-            UserDefaults.standard.removeObject(forKey: "playbackPosition")
+            UserDefaults.standard.removeObject(forKey: AudioPlayerManager.positionKey)
             audio.reloadQueue(newContext: context, shuffle: false, songs: songs)
             if let first = songs.first(where: { $0.isTagged(context) }), audio.currentSong !== first {
                 audio.play(song: first)

@@ -30,7 +30,7 @@ enum ContextHold {
         let matches = library.filter { $0.isTagged(context) }
         guard !matches.isEmpty else { return }
         audio.playlists.activate(playlist)
-        if let playlist = audio.playlists.active, !matches.contains(where: playlist.contains) {
+        if let playlist = audio.playlists.active, playlist.members(of: matches).isEmpty {
             audio.playlists.activate(nil)
         }
         remember(context, in: defaults)
