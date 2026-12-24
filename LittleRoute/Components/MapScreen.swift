@@ -10,7 +10,7 @@ struct MapScreen: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(LocationHandler.self) private var location
     @Environment(\.modelStoreHealth) private var storeHealth
-    @AppStorage("adaptationEnabled") private var adaptationEnabled = false
+    @AppStorage(SettingsKey.adaptationEnabled) private var adaptationEnabled = false
     @AppStorage(ContextHold.key) private var contextLocked = false
     @AppStorage(DebugMode.enabledKey) private var debugMode = false
     @AppStorage(DebugMode.contextKey) private var debugContext = ""
@@ -118,7 +118,7 @@ private struct MapStatus: View {
     let audio: AudioPlayerManager
     let location: LocationHandler
     let detecting: Bool
-    @AppStorage("adaptationEnabled") private var adaptationEnabled = false
+    @AppStorage(SettingsKey.adaptationEnabled) private var adaptationEnabled = false
     @AppStorage(ContextHold.key) private var contextLocked = false
     @AppStorage(DebugMode.enabledKey) private var debugMode = false
     @AppStorage(DebugMode.contextKey) private var debugContext = ""

@@ -37,7 +37,7 @@ enum Walkthrough {
     }
 
     static func playedByHand() {
-        guard isEnabled, UserDefaults.standard.bool(forKey: "adaptationEnabled") else { return }
+        guard isEnabled, UserDefaults.standard.bool(forKey: SettingsKey.adaptationEnabled) else { return }
         HoldTip.playedByHand = true
     }
 

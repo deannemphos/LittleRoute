@@ -8,7 +8,7 @@ struct ContentView: View {
     @Environment(\.modelStoreHealth) private var storeHealth
     @Environment(LocationHandler.self) private var location
     @Environment(ContextDetector.self) private var detector
-    @AppStorage("adaptationEnabled") private var adaptationEnabled = false
+    @AppStorage(SettingsKey.adaptationEnabled) private var adaptationEnabled = false
     @AppStorage(ContextHold.key) private var contextLocked = false
     @State private var path: [Route] = []
     @State private var showMap = false

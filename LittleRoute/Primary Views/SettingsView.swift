@@ -22,14 +22,14 @@ private struct PlaybackSettingsView: View {
     let locationHandler: LocationHandler
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var typeSize
-    @AppStorage("adaptationEnabled") private var adaptationEnabled = false
-    @AppStorage("backgroundAdaptationEnabled") private var backgroundAdaptationEnabled = false
-    @AppStorage("lowEnergy") private var lowEnergy = false
+    @AppStorage(SettingsKey.adaptationEnabled) private var adaptationEnabled = false
+    @AppStorage(SettingsKey.backgroundAdaptationEnabled) private var backgroundAdaptationEnabled = false
+    @AppStorage(SettingsKey.lowEnergy) private var lowEnergy = false
     @AppStorage(Surface.glassKey) private var liquidGlass = false
-    @AppStorage("zoneDwell") private var dwell = 30.0
-    @AppStorage("musicTransition") private var transition = MusicTransition.fade
+    @AppStorage(SettingsKey.zoneDwell) private var dwell = 30.0
+    @AppStorage(SettingsKey.musicTransition) private var transition = MusicTransition.fade
     @AppStorage(ContextHold.key) private var contextLocked = false
-    @AppStorage("askedForAlwaysLocation") private var askedForAlways = false
+    @AppStorage(SettingsKey.askedForAlwaysLocation) private var askedForAlways = false
     @Environment(\.openURL) private var openURL
     @AppStorage(Walkthrough.replayKey) private var replaysTips = false
     @AppStorage(DebugMode.enabledKey) private var debugMode = false
@@ -199,7 +199,7 @@ private struct PlaybackSettingsView: View {
 
 private struct ActiveContextsView: View {
     let contextDetector: ContextDetector
-    @AppStorage("contextDisablingAcknowledged") private var disablingAcknowledged = false
+    @AppStorage(SettingsKey.contextDisablingAcknowledged) private var disablingAcknowledged = false
     @State private var pendingDisable: MusicContext?
 
     var body: some View {
