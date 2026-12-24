@@ -11,6 +11,7 @@ struct ContentView: View {
     @State private var path: [Route] = []
     @State private var showMap = false
     @State private var showSettings = false
+    @State private var scrub = Scrub()
     @State private var loading = !PlaybackCoordinator.isTesting ||
         ProcessInfo.processInfo.arguments.contains("--loading-screen")
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -99,11 +100,12 @@ struct ContentView: View {
         PlayerScreen(context: audio.currentContext, pose: located ? nil : .at(audio.currentContext),
                      onSettings: { showSettings = true }, onRelease: held ? { ContextHold.release() } : nil) {
             let spinning = !audio.isPaused && !covered
+            let ring = SongRing(audio: audio, scrub: scrub)
             if located {
                 MapDisc(detector: detector, location: location.currentLocation, context: audio.currentContext,
-                        song: audio.currentSong, spinning: spinning, action: openMap)
+                        song: audio.currentSong, spinning: spinning, ring: ring, action: openMap)
             } else {
-                BlankDisc(song: audio.currentSong, spinning: spinning, onLocate: locate)
+                BlankDisc(song: audio.currentSong, spinning: spinning, ring: ring, onLocate: locate)
                     .accessibilityAction(named: "Open map", openMap)
             }
         } deck: { height in
@@ -130,7 +132,7 @@ struct ContentView: View {
 
     private func controls(_ height: CGFloat?) -> some View {
         VStack(spacing: Space.s) {
-            NowPlaying(audio: audio, title: audio.currentSong?.title ?? "No songs for this place",
+            NowPlaying(audio: audio, scrub: scrub, title: audio.currentSong?.title ?? "No songs for this place",
                        artist: audio.currentSong.map { $0.artist ?? "Unknown artist" } ?? " ")
                 .disabled(audio.songQueue.isEmpty)
             Transport(audio: audio, height: height)
