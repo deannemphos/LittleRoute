@@ -1,5 +1,6 @@
 import AVFoundation
 import Foundation
+import SwiftData
 import Testing
 @testable import LittleRoute
 
@@ -7,8 +8,7 @@ import Testing
 @Suite(.serialized)
 struct PlaylistTests {
     private let library = [("a", MusicContext.all), ("b", .beach), ("c", .beach), ("d", .gym), ("e", .all)].map {
-        Song(title: $0.0, songName: $0.0, artist: nil, locations: [$0.1.storageKey],
-             populationMin: nil, populationMax: nil, isImported: true)
+        Song(title: $0.0, songName: $0.0, artist: nil, locations: [$0.1.storageKey], isImported: true)
     }
 
     private func manager(store: UserDefaults? = nil) -> AudioPlayerManager {
@@ -17,7 +17,9 @@ struct PlaylistTests {
                                   managesSystemAudio: false, positionStore: store)
     }
 
-    private func ids(_ names: String...) -> Set<String> { Set(names.map { "import:\($0)" }) }
+    private func ids(_ names: String...) -> [String] {
+        names.compactMap { name in library.first { $0.songName == name }?.listeningID }
+    }
 
     private func names(_ manager: AudioPlayerManager) -> [String] { manager.songQueue.map(\.songName) }
 
@@ -91,7 +93,7 @@ struct PlaylistTests {
         manager.playlists.add(ids("c"), to: id)
         manager.activate(playlist: id, songs: library)
         #expect(names(manager) == ["c"])
-        manager.editPlaylists(songs: library) { $0.remove("import:c", from: id) }
+        manager.editPlaylists(songs: library) { $0.remove(library[2].listeningID, from: id) }
         #expect(names(manager) == ["b", "c", "a", "e"])
         #expect(manager.playlists.active == nil)
     }
@@ -147,7 +149,7 @@ struct PlaylistTests {
         let suite = "playlists-\(UUID().uuidString)"
         let store = try #require(UserDefaults(suiteName: suite))
         defer { store.removePersistentDomain(forName: suite) }
-        store.set(["name": "e", "imported": true, "time": 2.0], forKey: "playbackPosition")
+        store.set(["song": library[4].listeningID, "time": 2.0], forKey: AudioPlayerManager.positionKey)
         var playlists = PlaylistStore(store: store)
         let id = playlists.create(named: "Trip")
         playlists.add(ids("a", "b"), to: id)
@@ -167,7 +169,7 @@ struct PlaylistTests {
         playlists.add(ids("a", "b"), to: first)
         playlists.activate(first)
         playlists.rename(first, to: "Morning run")
-        playlists.forget("import:a")
+        playlists.forget(library[0].listeningID)
         let second = playlists.create(named: "Focus")
 
         var reopened = PlaylistStore(store: store)
@@ -177,5 +179,45 @@ struct PlaylistTests {
         reopened.delete(first)
         #expect(PlaylistStore(store: store).activeID == nil)
         #expect(PlaylistStore(store: store).all.map(\.id) == [second])
+    }
+
+    @Test func addingAppendsOnceAndThePlaylistKeepsItsOrder() {
+        var playlists = PlaylistStore(store: nil)
+        let id = playlists.create(named: "Trip")
+        playlists.add(ids("d", "a"), to: id)
+        playlists.add(ids("b", "a"), to: id)
+        #expect(playlists[id]?.songIDs == ids("d", "a", "b"))
+        #expect(playlists[id]?.members(of: library).map(\.songName) == ["d", "a", "b"])
+    }
+
+    @Test func storedSongsPlayInPlaylistOrder() throws {
+        let container = try ModelContainer(for: Song.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        library.forEach(container.mainContext.insert)
+        try container.mainContext.save()
+        let manager = manager()
+        defer { manager.reloadQueue(newContext: .all, shuffle: false, songs: []) }
+        let id = manager.playlists.create(named: "Trip")
+        manager.playlists.add(ids("c", "b"), to: id)
+        manager.reloadQueue(newContext: .beach, shuffle: false, songs: library)
+        manager.activate(playlist: id, songs: library)
+        #expect(names(manager) == ["c", "b"])
+        manager.activate(playlist: nil, songs: library)
+        #expect(names(manager) == ["b", "c", "a", "e"])
+    }
+
+    @Test func unreadablePlaylistsAreKeptWhenNewOnesAreSaved() throws {
+        let suite = "playlists-\(UUID().uuidString)"
+        let store = try #require(UserDefaults(suiteName: suite))
+        defer { store.removePersistentDomain(forName: suite) }
+        let broken = Data("not playlists".utf8)
+        store.set(broken, forKey: PlaylistStore.key)
+        #expect(PlaylistStore.isUnreadable(in: store))
+        var playlists = PlaylistStore(store: store)
+        #expect(store.data(forKey: PlaylistStore.key) == broken)
+        playlists.create(named: "New")
+        #expect(!PlaylistStore.isUnreadable(in: store))
+        #expect(PlaylistStore(store: store).all.map(\.name) == ["New"])
+        let saved = store.persistentDomain(forName: suite) ?? [:]
+        #expect(saved.contains { $0.key.hasPrefix("\(PlaylistStore.key).unreadable") && $0.value as? Data == broken })
     }
 }

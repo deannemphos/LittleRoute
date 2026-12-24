@@ -196,8 +196,7 @@ struct EnginePlayerTests {
         _ = try fixture.track("a", seconds: 1)
         _ = try fixture.track("b", seconds: 8)
         let library = ["a", "b"].map {
-            Song(title: $0, songName: $0, artist: nil, locations: [MusicContext.all.storageKey],
-                 populationMin: 0, populationMax: 1_000_000, isImported: true)
+            Song(title: $0, songName: $0, artist: nil, locations: [MusicContext.all.storageKey], isImported: true)
         }
         let manager = AudioPlayerManager(musicDirectory: fixture.music, managesSystemAudio: false)
         defer { manager.reloadQueue(newContext: .all, shuffle: false, songs: []) }

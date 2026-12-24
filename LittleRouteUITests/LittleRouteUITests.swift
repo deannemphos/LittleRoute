@@ -58,7 +58,7 @@ final class LittleRouteUITests: XCTestCase {
         let add = app.buttons["firstImport"]
         XCTAssertTrue(add.waitForExistence(timeout: 10))
         XCTAssertTrue(add.isHittable)
-        XCTAssertTrue(app.staticTexts["Add your MP3s"].exists)
+        XCTAssertTrue(app.staticTexts["Add your music"].exists)
         XCTAssertFalse(app.buttons["mapDisc"].exists)
         XCTAssertFalse(app.buttons["Play"].exists)
         attach(app, "First launch")
@@ -296,8 +296,8 @@ final class LittleRouteUITests: XCTestCase {
     func testFirstImportEndsOnItsResultsAndLeadsToContexts() {
         let app = launch("--sample-import")
         XCTAssertTrue(app.staticTexts["14 added"].waitForExistence(timeout: 30))
-        XCTAssertTrue(app.staticTexts["Harbour demo.wav"].exists)
-        XCTAssertTrue(app.staticTexts["Not an MP3"].exists)
+        XCTAssertTrue(app.staticTexts["Harbour demo.ogg"].exists)
+        XCTAssertTrue(app.staticTexts["Not supported"].exists)
         attach(app, "First import results")
         app.buttons["Choose contexts for these songs"].tap()
         XCTAssertTrue(app.staticTexts["14"].waitForExistence(timeout: 5))

@@ -27,7 +27,7 @@ struct PlaybackCoordinatorTests {
     }
 
     @Test func confirmedContextReachesPlaybackWithoutAnyView() throws {
-        let schema = Schema(versionedSchema: SongSchemaV5.self)
+        let schema = Schema(versionedSchema: SongSchemaV6.self)
         let container = try ModelContainer(for: schema,
             configurations: [ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)])
         let audio = AudioPlayerManager(managesSystemAudio: false)
@@ -38,7 +38,7 @@ struct PlaybackCoordinatorTests {
         coordinator.update(AdaptationPolicy(enabled: true, authorization: .authorizedWhenInUse, precise: true))
         let editContext = ModelContext(container)
         editContext.insert(Song(title: "Newly Imported", songName: "fresh-song", artist: "Test",
-                                locations: ["park"], populationMin: 0, populationMax: 1))
+                                locations: ["park"]))
         try editContext.save()
         var clock = Date()
         detector.now = { clock }
@@ -57,11 +57,11 @@ struct PlaybackCoordinatorTests {
         let suite = UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
-        let schema = Schema(versionedSchema: SongSchemaV5.self)
+        let schema = Schema(versionedSchema: SongSchemaV6.self)
         let container = try ModelContainer(for: schema,
             configurations: [ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)])
         container.mainContext.insert(Song(title: "Sand", songName: "sand", artist: "Test",
-                                          locations: ["beach"], populationMin: 0, populationMax: 1))
+                                          locations: ["beach"]))
         try container.mainContext.save()
         ContextHold.remember(.beach, in: defaults)
         for locked in [true, false] {
@@ -76,7 +76,7 @@ struct PlaybackCoordinatorTests {
     }
 
     @Test func degradedStoreDoesNotSeedOrStartPlayback() throws {
-        let schema = Schema(versionedSchema: SongSchemaV5.self)
+        let schema = Schema(versionedSchema: SongSchemaV6.self)
         let container = try ModelContainer(for: schema,
             configurations: [ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)])
         let provider = Provider()
@@ -139,7 +139,7 @@ struct PlaybackCoordinatorTests {
     }
 
     @Test func briefBackgroundPauseKeepsTrackingAndALongOneNeedsTheForeground() async throws {
-        let schema = Schema(versionedSchema: SongSchemaV5.self)
+        let schema = Schema(versionedSchema: SongSchemaV6.self)
         let container = try ModelContainer(for: schema,
             configurations: [ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)])
         let audio = AudioPlayerManager(managesSystemAudio: false)
@@ -172,12 +172,12 @@ struct PlaybackCoordinatorTests {
     }
 
     @Test func drivingBorrowsTravelingSongsUntilItHasItsOwn() throws {
-        let schema = Schema(versionedSchema: SongSchemaV5.self)
+        let schema = Schema(versionedSchema: SongSchemaV6.self)
         let container = try ModelContainer(for: schema,
             configurations: [ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)])
         func add(_ name: String, _ context: MusicContext) throws {
             container.mainContext.insert(Song(title: name, songName: name, artist: "Test",
-                                              locations: [context.storageKey], populationMin: 0, populationMax: 1))
+                                              locations: [context.storageKey]))
             try container.mainContext.save()
         }
         try add("anywhere", .all)
@@ -206,7 +206,7 @@ struct PlaybackCoordinatorTests {
     }
 
     @Test func unlockRestoresConfirmedQueueWithoutAnotherTransition() throws {
-        let schema = Schema(versionedSchema: SongSchemaV5.self)
+        let schema = Schema(versionedSchema: SongSchemaV6.self)
         let container = try ModelContainer(for: schema,
             configurations: [ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)])
         let audio = AudioPlayerManager(managesSystemAudio: false)
@@ -227,7 +227,7 @@ struct PlaybackCoordinatorTests {
         #expect(provider.cancellations == 1)
         let writer = ModelContext(container)
         writer.insert(Song(title: "Added", songName: "new-park", artist: "Test",
-                           locations: ["park"], populationMin: 0, populationMax: 1))
+                           locations: ["park"]))
         try writer.save()
         policy.locked = false
         coordinator.update(policy)
@@ -241,12 +241,12 @@ struct PlaybackCoordinatorTests {
     }
 
     @Test func aHeldContextGivesWayToTheDetectedOneWhenReleased() throws {
-        let schema = Schema(versionedSchema: SongSchemaV5.self)
+        let schema = Schema(versionedSchema: SongSchemaV6.self)
         let container = try ModelContainer(for: schema,
             configurations: [ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)])
         for context in ["beach", "park"] {
             container.mainContext.insert(Song(title: context, songName: context, artist: "Test",
-                                              locations: [context], populationMin: 0, populationMax: 1))
+                                              locations: [context]))
         }
         try container.mainContext.save()
         let suite = UUID().uuidString
@@ -277,13 +277,13 @@ struct PlaybackCoordinatorTests {
     }
 
     @Test func debugContextOverridesDetectionUntilCleared() throws {
-        let schema = Schema(versionedSchema: SongSchemaV5.self)
+        let schema = Schema(versionedSchema: SongSchemaV6.self)
         let container = try ModelContainer(for: schema,
             configurations: [ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)])
         container.mainContext.insert(Song(title: "Sand", songName: "sand", artist: "Test",
-                                          locations: ["beach"], populationMin: 0, populationMax: 1))
+                                          locations: ["beach"]))
         container.mainContext.insert(Song(title: "Grass", songName: "grass", artist: "Test",
-                                          locations: ["park"], populationMin: 0, populationMax: 1))
+                                          locations: ["park"]))
         try container.mainContext.save()
         let audio = AudioPlayerManager(managesSystemAudio: false)
         let provider = Provider()

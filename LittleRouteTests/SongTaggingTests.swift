@@ -15,8 +15,7 @@ struct SongTaggingTests {
     init() throws {
         container = try ModelContainer(for: Song.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
         songs = [["all"], ["all", "beach"], ["beach", "gym", "legacy-tag"]].enumerated().map { index, tags in
-            Song(title: "Song \(index)", songName: "song-\(index)", artist: nil, locations: tags,
-                 populationMin: nil, populationMax: nil, isImported: true)
+            Song(title: "Song \(index)", songName: "song-\(index)", artist: nil, locations: tags, isImported: true)
         }
         songs.forEach(container.mainContext.insert)
         try container.mainContext.save()

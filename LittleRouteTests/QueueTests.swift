@@ -14,8 +14,7 @@ struct QueueTests {
     private let players = Players()
 
     private func song(_ name: String, _ contexts: MusicContext...) -> Song {
-        Song(title: name, songName: name, artist: nil, locations: contexts.map(\.storageKey),
-             populationMin: nil, populationMax: nil, isImported: true)
+        Song(title: name, songName: name, artist: nil, locations: contexts.map(\.storageKey), isImported: true)
     }
 
     private func manager(_ library: [Song], context: MusicContext = .all, shuffle: Bool = false,
@@ -141,7 +140,7 @@ struct QueueTests {
         manager.playNext(library[3])
         manager.editPlaylists(songs: library) {
             let id = $0.create(named: "Trip")
-            $0.add(["import:a", "import:gym"], to: id)
+            $0.add([library[0].listeningID, library[2].listeningID], to: id)
             $0.activate(id)
         }
         #expect(names(manager) == ["a", "outside"])

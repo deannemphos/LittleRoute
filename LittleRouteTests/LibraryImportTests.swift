@@ -5,7 +5,7 @@ import SwiftData
 @testable import LittleRoute
 
 @MainActor
-private struct ImportFixture {
+struct ImportFixture {
     let container: ModelContainer
     let context: ModelContext
     let root: URL
@@ -31,10 +31,10 @@ private struct ImportFixture {
         return url
     }
 
-    func seed(_ name: String = "track", imported: Bool = true) throws -> Song {
-        let song = Song(title: "Original title", songName: name, artist: "Original artist",
-                        locations: ["gym", "legacy-tag"], populationMin: 0,
-                        populationMax: 1_000, isImported: imported)
+    func seed(_ name: String = "track", title: String = "Original title", artist: String = "Original artist",
+              imported: Bool = true) throws -> Song {
+        let song = Song(title: title, songName: name, artist: artist,
+                        locations: ["gym", "legacy-tag"], isImported: imported)
         context.insert(song)
         try context.save()
         return song
@@ -76,21 +76,29 @@ struct LibraryImportTests {
         #expect(duration.seconds > 7.9 && duration.seconds < 8.1)
     }
 
-    @Test func albumIndexUsesAlbumArtistAndHandlesMissingTags() async throws {
+    @Test func albumsUseTheAlbumArtistAndHandleMissingTags() async throws {
         let fixture = try ImportFixture()
         let manager = fixture.manager()
         defer { fixture.cleanup(manager) }
         let plain = try fixture.source("plain.mp3")
-        #expect(try await AlbumIndex.album(at: plain) == .unknown)
+        let song = Song(title: "Fixture", songName: "fixture", artist: "Solo", locations: [])
+        song.describe(with: try await AudioFile.read(at: plain))
+        #expect(song.libraryAlbum == .unknown)
+        #expect(song.trackNumber == nil)
         var frames = Data()
-        for (key, value) in [("TALB", "Day Trip"), ("TPE1", "Solo"), ("TPE2", "Collective")] {
+        for (key, value) in [("TALB", "Day Trip"), ("TPE1", "Solo"), ("TPE2", "Collective"),
+                             ("TRCK", "3/12")] {
             frames.append(contentsOf: key.utf8)
             frames.append(contentsOf: [0, 0, 0, UInt8(value.utf8.count + 1), 0, 0, 0])
             frames.append(contentsOf: value.utf8)
         }
         let header = Data([73, 68, 51, 3, 0, 0, 0, 0, 0, UInt8(frames.count)])
         let tagged = try fixture.source("tagged.mp3", data: header + frames + PlaybackAudioFixture.mp3())
-        #expect(try await AlbumIndex.album(at: tagged) == LibraryAlbum(title: "Day Trip", artist: "Collective"))
+        song.describe(with: try await AudioFile.read(at: tagged))
+        #expect(song.libraryAlbum == LibraryAlbum(title: "Day Trip", artist: "Collective"))
+        #expect(song.trackNumber == 3)
+        let duration = try #require(song.duration)
+        #expect(duration > 7.9 && duration < 8.1)
     }
 
     @Test func importsValidAudioAndPreservesEmbeddedMP3InBasename() async throws {
@@ -124,7 +132,7 @@ struct LibraryImportTests {
         let destination = fixture.music.appendingPathComponent("track.mp3")
         try original.write(to: destination)
         song.title = "An unrelated unsaved edit"
-        let source = try fixture.source("track.mp3", data: PlaybackAudioFixture.mp3(seconds: 2))
+        let source = try fixture.source("track.mp3")
         await manager.importSongs(from: [source], modelContext: fixture.context)
         #expect(try Data(contentsOf: destination) == original)
         let stored = try #require(try fixture.storedSongs().first)
@@ -138,11 +146,13 @@ struct LibraryImportTests {
         let fixture = try ImportFixture()
         let manager = fixture.manager()
         defer { fixture.cleanup(manager) }
-        _ = try fixture.seed()
+        let song = try fixture.seed()
         let destination = fixture.music.appendingPathComponent("track.mp3")
-        try PlaybackAudioFixture.mp3().write(to: destination)
+        try Data("damaged".utf8).write(to: destination)
         let replacement = PlaybackAudioFixture.mp3(seconds: 2)
         let source = try fixture.source("track.mp3", data: replacement)
+        song.contentHash = try await AudioFile.hash(of: source)
+        try fixture.context.save()
         await manager.importSongs(from: [source], modelContext: fixture.context, replacingExisting: true)
         try #require(manager.importReport?.contains("1 replaced/repaired") == true,
                      "\(manager.importReport ?? "No import report")")
@@ -169,6 +179,8 @@ struct LibraryImportTests {
         manager.play(song: selected)
         manager.seek(to: 3)
         let source = try fixture.source("selected.mp3", data: PlaybackAudioFixture.mp3(seconds: 2))
+        selected.contentHash = try await AudioFile.hash(of: source)
+        try fixture.context.save()
         await manager.importSongs(from: [source], modelContext: fixture.context, replacingExisting: true)
         #expect(manager.currentSong?.songName == "selected")
         #expect(manager.songLength > 1.9 && manager.songLength < 2.1)
@@ -191,7 +203,7 @@ struct LibraryImportTests {
         manager.seek(to: 3)
         let seekTime = manager.currentTime
         #expect(abs(seekTime - 3) < 0.05)
-        let source = try fixture.source("new.mp3")
+        let source = try fixture.source("new.mp3", data: PlaybackAudioFixture.mp3(seconds: 4))
         var pausedTime: TimeInterval = 0
         pauseBeforeCommit = {
             manager.musicPlayPause()
@@ -210,13 +222,14 @@ struct LibraryImportTests {
         let fixture = try ImportFixture()
         let manager = fixture.manager()
         defer { fixture.cleanup(manager) }
-        _ = try fixture.seed(imported: false)
+        let bundled = try fixture.seed(title: "track", artist: "Unknown Artist", imported: false)
         let source = try fixture.source("track.mp3")
         await manager.importSongs(from: [source], modelContext: fixture.context)
         try #require(manager.importReport?.contains("1 replaced/repaired") == true,
                      "\(manager.importReport ?? "No import report")")
         let song = try #require(try fixture.storedSongs().first)
         #expect(song.isImported)
+        #expect(song.uuid == bundled.uuid)
         #expect(song.locations == ["gym", "legacy-tag"])
         #expect(AudioPlayerManager.url(for: song, in: fixture.music) == fixture.music.appendingPathComponent("track.mp3"))
         try FileManager.default.removeItem(at: fixture.music.appendingPathComponent("track.mp3"))
@@ -249,11 +262,13 @@ struct LibraryImportTests {
         let manager = fixture.manager(failingSave: true, beforeSave: { attemptedSave = true })
         defer { fixture.cleanup(manager) }
         let song = try fixture.seed()
-        song.title = "Keep this unrelated pending edit"
         let original = PlaybackAudioFixture.mp3()
         let destination = fixture.music.appendingPathComponent("track.mp3")
         try original.write(to: destination)
         let source = try fixture.source("track.mp3", data: PlaybackAudioFixture.mp3(seconds: 2))
+        song.contentHash = try await AudioFile.hash(of: source)
+        try fixture.context.save()
+        song.title = "Keep this unrelated pending edit"
         await manager.importSongs(from: [source], modelContext: fixture.context, replacingExisting: true)
         #expect(attemptedSave, "\(manager.importReport ?? "No import report")")
         #expect(manager.importReport?.contains("1 failed") == true)
@@ -288,9 +303,9 @@ struct LibraryImportTests {
             try writer.save()
         })
         defer { fixture.cleanup(manager) }
-        let first = try fixture.source("first.mp3")
-        let rejected = try fixture.source("rejected.mp3")
-        let last = try fixture.source("last.mp3")
+        let first = try fixture.source("first.mp3", data: PlaybackAudioFixture.mp3(seconds: 2))
+        let rejected = try fixture.source("rejected.mp3", data: PlaybackAudioFixture.mp3(seconds: 3))
+        let last = try fixture.source("last.mp3", data: PlaybackAudioFixture.mp3(seconds: 4))
         await manager.importSongs(from: [first, rejected, last], modelContext: fixture.context)
         #expect(Set(try fixture.storedSongs().map(\.songName)) == ["first", "last"])
         #expect(Set(try FileManager.default.contentsOfDirectory(atPath: fixture.music.path)) == ["first.mp3", "last.mp3"])
@@ -327,8 +342,10 @@ struct LibraryImportTests {
         _ = try fixture.seed("track")
         let source = try fixture.source("TRACK.mp3")
         await manager.importSongs(from: [source], modelContext: fixture.context)
-        #expect(try fixture.storedSongs().count == 1)
-        #expect(manager.importReport?.contains("Rename the file") == true)
+        let songs = try fixture.storedSongs()
+        #expect(songs.count == 2)
+        #expect(Set(songs.map { $0.audioFileName.lowercased() }).count == 2)
+        #expect(songs.contains { $0.title == "TRACK" })
     }
 
     @Test func batchIndexesNewNamesAndKeepsReportsShort() async throws {
@@ -336,13 +353,13 @@ struct LibraryImportTests {
         let manager = fixture.manager()
         defer { fixture.cleanup(manager) }
         let source = try fixture.source("track.mp3")
-        let collision = fixture.sources.appendingPathComponent("TRACK.mp3")
-        let urls = Array(repeating: source, count: 51) + Array(repeating: collision, count: 20)
+        let text = try fixture.source("notes.txt")
+        let urls = Array(repeating: source, count: 51) + Array(repeating: text, count: 20)
         await manager.importSongs(from: urls, modelContext: fixture.context)
         let report = try #require(manager.importReport)
         #expect(report.contains("50 duplicates skipped"))
         #expect(report.contains("20 failed"))
-        #expect(report.contains("Rename the file"))
+        #expect(report.contains("not supported"))
         #expect(report.split(separator: "\n").count <= 7)
         #expect(try fixture.storedSongs().map(\.songName) == ["track"])
         #expect(manager.importSession?.added.map(\.name) == ["track"])
@@ -354,7 +371,7 @@ struct LibraryImportTests {
         let manager = fixture.manager(beforeSave: { cancel?() })
         defer { fixture.cleanup(manager) }
         let first = try fixture.source("first.mp3")
-        let next = try fixture.source("next.mp3")
+        let next = try fixture.source("next.mp3", data: PlaybackAudioFixture.mp3(seconds: 4))
         cancel = { manager.cancelImport() }
         await manager.importSongs(from: [first, next], modelContext: fixture.context)
         cancel = nil
@@ -467,29 +484,30 @@ struct ImportSessionTests {
         defer { fixture.cleanup(manager) }
         _ = try fixture.seed("Slow Ferry")
         try PlaybackAudioFixture.mp3().write(to: fixture.music.appendingPathComponent("Slow Ferry.mp3"))
-        let files = [try fixture.source("Low Cloud Hotel.mp3"), try fixture.source("Harbour demo.wav"),
+        let files = [try fixture.source("Low Cloud Hotel.mp3", data: PlaybackAudioFixture.mp3(seconds: 4)),
+                     try fixture.source("Harbour demo.ogg"),
                      try fixture.source("Slow Ferry.mp3"), try fixture.source("static.mp3", data: Data("noise".utf8)),
-                     try fixture.source("Third Encore.mp3")]
+                     try fixture.source("Third Encore.mp3", data: PlaybackAudioFixture.mp3(seconds: 5))]
         await manager.importSongs(from: files, modelContext: fixture.context)
         let session = try #require(manager.importSession)
         #expect(session.isFinished && session.done == 5 && session.total == 5 && session.progress == 1)
         #expect(session.added.map(\.name) == ["Low Cloud Hotel", "Third Encore"])
         #expect(session.added.last?.artist == "Unknown Artist")
-        #expect(session.issues.map(\.name) == ["Harbour demo.wav", "Original title", "static.mp3"])
-        #expect(session.issues.map(\.reason) == ["Not an MP3", "Already here", "Can't be played"])
+        #expect(session.issues.map(\.name) == ["Harbour demo.ogg", "Original title", "static.mp3"])
+        #expect(session.issues.map(\.reason) == ["Not supported", "Already here", "Can't be played"])
         #expect(session.issues.map(\.kind) == [.failed, .duplicate, .failed])
         manager.clearImportSession()
         #expect(manager.importSession == nil)
     }
 
-    @Test func aTakenNameSaysWhoHasIt() async throws {
+    @Test func aTakenNameStillImportsUnderItsOwnTitle() async throws {
         let fixture = try ImportFixture()
         let manager = fixture.manager()
         defer { fixture.cleanup(manager) }
         _ = try fixture.seed("track")
         await manager.importSongs(from: [try fixture.source("TRACK.mp3")], modelContext: fixture.context)
-        #expect(manager.importSession?.issues.map(\.reason) == ["Name is taken by Original title"])
-        #expect(manager.importSession?.added.isEmpty == true)
+        #expect(manager.importSession?.issues.isEmpty == true)
+        #expect(manager.importSession?.added.map(\.title) == ["TRACK"])
     }
 
     @Test func stoppingKeepsFinishedSongsAndCountsOnlyThem() async throws {
@@ -511,11 +529,13 @@ struct ImportSessionTests {
         let fixture = try ImportFixture()
         let manager = fixture.manager()
         defer { fixture.cleanup(manager) }
-        _ = try fixture.seed()
+        let song = try fixture.seed()
         let destination = fixture.music.appendingPathComponent("track.mp3")
-        try PlaybackAudioFixture.mp3().write(to: destination)
+        try Data("damaged".utf8).write(to: destination)
         let replacement = PlaybackAudioFixture.mp3(seconds: 2)
         let files = [try fixture.source("track.mp3", data: replacement), try fixture.source("new.mp3")]
+        song.contentHash = try await AudioFile.hash(of: files[0])
+        try fixture.context.save()
         await manager.importSongs(from: files, modelContext: fixture.context)
         let duplicate = try #require(manager.importSession?.issues.first)
         await manager.replaceDuplicate(duplicate, modelContext: fixture.context)
@@ -524,6 +544,7 @@ struct ImportSessionTests {
         #expect(session.issues.isEmpty && session.isFinished)
         #expect(session.added.map(\.name) == ["new"])
         #expect(try fixture.storedSongs().first { $0.songName == "track" }?.locations == ["gym", "legacy-tag"])
+        #expect(try fixture.storedSongs().first { $0.songName == "track" }?.uuid == song.uuid)
     }
 
     @Test func aFailedReplacementStaysListedWithItsReason() async throws {
