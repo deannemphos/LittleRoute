@@ -30,6 +30,7 @@ final class ContextDetector {
     nonisolated static let varietyDefaultsKey = "contextVarietyEnabled"
     nonisolated static let persistedStateVersion = 2
     nonisolated static let customPlacesDefaultsKey = "customPlaces"
+    nonisolated static let hiddenPlacesDefaultsKey = "hiddenPlaces"
     // Weather, All, Driving and Traveling cannot be places.
     nonisolated static let customPlaceContexts: [MusicContext] = MusicContext.allCases.filter {
         !Set<MusicContext>([.all, .rainy, .snowy, .traveling, .driving]).contains($0)
@@ -61,6 +62,7 @@ final class ContextDetector {
     private(set) var bufferedContext: MusicContext?
     private(set) var bufferExpiry: Date?
     private(set) var customPlaces: [CustomPlace] = []
+    private(set) var hiddenPlaces: [HiddenPlace] = []
     private(set) var disabledContexts: Set<MusicContext> = []
     private var weatherChangedWinner = false
     private var transition: ContextTransitionState
@@ -85,6 +87,8 @@ final class ContextDetector {
     @ObservationIgnored private weak var poiProvider: (any POIProviding)?
     @ObservationIgnored private let weatherProvider: (any WeatherProviding)?
     @ObservationIgnored private let store: any KeyValueStoring
+    /// Saved hidden places that could not be decoded. Saving moves them aside instead of over them.
+    @ObservationIgnored private var unreadableHiddenPlaces: Data?
     @ObservationIgnored private var running = false
     @ObservationIgnored private var restored = false
     @ObservationIgnored private var lastSearchStarted: Date?
@@ -164,6 +168,14 @@ final class ContextDetector {
            let places = try? JSONDecoder().decode([CustomPlace].self, from: data) {
             customPlaces = places
         }
+        if let data = store.data(forKey: Self.hiddenPlacesDefaultsKey) {
+            do {
+                hiddenPlaces = try JSONDecoder().decode([HiddenPlace].self, from: data)
+            } catch {
+                unreadableHiddenPlaces = data
+                Log.context.error("Hidden places unreadable; keeping them aside")
+            }
+        }
         if let data = store.data(forKey: Self.disabledContextsDefaultsKey),
            let keys = try? JSONDecoder().decode([String].self, from: data) {
             disabledContexts = Set(keys.compactMap(MusicContext.init(storageKey:)))
@@ -211,6 +223,39 @@ final class ContextDetector {
             store.set(try JSONEncoder().encode(customPlaces), forKey: Self.customPlacesDefaultsKey)
         } catch {
             Log.context.error("Custom places could not be saved")
+        }
+        redrawZones()
+    }
+
+    func hide(_ zone: ContextClassifier.Zone) {
+        guard !zone.isCustom, !isHidden(zone) else { return }
+        let place = HiddenPlace(zone)
+        hiddenPlaces.append(place)
+        zones.removeAll(where: place.matches)
+        hiddenPlacesChanged()
+    }
+
+    func unhidePlace(id: HiddenPlace.ID) {
+        guard hiddenPlaces.contains(where: { $0.id == id }) else { return }
+        hiddenPlaces.removeAll { $0.id == id }
+        hiddenPlacesChanged()
+    }
+
+    private func isHidden(_ zone: ContextClassifier.Zone) -> Bool {
+        hiddenPlaces.contains { $0.matches(zone) }
+    }
+
+    private func hiddenPlacesChanged() {
+        do {
+            let data = try JSONEncoder().encode(hiddenPlaces)
+            if let unreadableHiddenPlaces {
+                store.set(unreadableHiddenPlaces,
+                          forKey: "\(Self.hiddenPlacesDefaultsKey).unreadable.\(UUID().uuidString)")
+                self.unreadableHiddenPlaces = nil
+            }
+            store.set(data, forKey: Self.hiddenPlacesDefaultsKey)
+        } catch {
+            Log.context.error("Hidden places could not be saved")
         }
         redrawZones()
     }
@@ -413,7 +458,9 @@ final class ContextDetector {
         }
         var records: [String: ContextClassifier.Zone] = [:]
         for region in cache where !customOnly {
-            for zone in region.zones where !disabledContexts.contains(zone.context) { records[zone.id] = zone }
+            for zone in region.zones where !disabledContexts.contains(zone.context) && !isHidden(zone) {
+                records[zone.id] = zone
+            }
         }
         records = scaledByDensity(records, around: location, projection: projection)
         for place in customPlaces where place.isValid {

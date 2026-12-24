@@ -163,6 +163,26 @@ struct ContextClassifierTests {
         #expect(WeatherKitProvider.bucket(.windy) == .clear)
     }
 
+    // MARK: Hidden places
+
+    @Test func hiddenPlaceMatchesOnlyItself() {
+        func zone(_ id: String, _ name: String = "Rosa's", metersEast: Double = 0,
+                  isCustom: Bool = false) -> ContextClassifier.Zone {
+            .init(id: id, name: name, coordinate: .init(latitude: 0, longitude: metersEast / 111_320),
+                  context: .restaurant, radius: 70, score: 0, isCustom: isCustom)
+        }
+        let fallback = HiddenPlace(zone("geo-a"))
+        #expect(fallback.matches(zone("geo-a")))
+        #expect(fallback.matches(zone("geo-b", metersEast: 12)))
+        #expect(fallback.matches(zone("poi-1", metersEast: 12)))
+        #expect(!fallback.matches(zone("geo-b", metersEast: 60)))
+        #expect(!fallback.matches(zone("geo-b", "Hank's", metersEast: 12)))
+        #expect(!fallback.matches(zone("geo-a", isCustom: true)))
+        let identified = HiddenPlace(zone("poi-1"))
+        #expect(identified.matches(zone("poi-1", "Rosa's Kitchen", metersEast: 60)))
+        #expect(!identified.matches(zone("poi-2", metersEast: 12)))
+    }
+
     @Test func unmappablePlacesMakeNoZone() {
         let user = CLLocation(latitude: 0, longitude: 0)
         let unmapped = mapItem(category: .police, latitude: 0.0001, longitude: 0.0001) // nearest, but has no context
