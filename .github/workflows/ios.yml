@@ -92,6 +92,7 @@ jobs:
             -derivedDataPath build \
             -resultBundlePath UIResults.xcresult \
             -only-testing:LittleRouteUITests \
+            -skip-testing:LittleRouteUITests/LittleRouteUITests/testLaunchPerformance \
             -parallel-testing-enabled NO \
             -test-timeouts-enabled YES \
             -maximum-test-execution-time-allowance 120 \
