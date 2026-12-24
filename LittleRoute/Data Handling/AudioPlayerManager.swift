@@ -806,14 +806,6 @@ class AudioPlayerManager: NSObject, AVAudioPlayerDelegate {
         return url
     }
 
-    // Prefer the overload that takes a Song.
-    nonisolated static func url(forSongFile songName: String) -> URL? {
-        if let bundled = bundledURL(named: songName) { return bundled }
-        guard let imported = importedURL(named: songName, in: importedMusicDirectory),
-              FileManager.default.fileExists(atPath: imported.path) else { return nil }
-        return imported
-    }
-
     public func loadSongsFromBundle(modelContext: ModelContext) -> [Song] {
         let writer = ModelContext(modelContext.container)
         writer.autosaveEnabled = false
@@ -1199,22 +1191,6 @@ class AudioPlayerManager: NSObject, AVAudioPlayerDelegate {
             importReport = message
             reportLibraryProblem(message)
             return false
-        }
-    }
-
-    public func addSong(title: String, artist: String, modelContext: ModelContext) {
-        let writer = ModelContext(modelContext.container)
-        writer.autosaveEnabled = false
-        do {
-            guard try existingSongsByName(in: writer)["filename"] == nil else {
-                throw LibraryFailure("The placeholder song already exists. Use Import to add a different audio file.")
-            }
-            writer.insert(Song(title: title, songName: "filename", artist: artist,
-                               locations: [MusicContext.all.storageKey], populationMin: 0, populationMax: 9999))
-            try saveChanges(writer)
-        } catch {
-            writer.rollback()
-            importReport = "Could not add the song: \(error.localizedDescription)"
         }
     }
 }
