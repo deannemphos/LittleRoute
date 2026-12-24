@@ -216,12 +216,12 @@ extension AdaptationPolicy {
     /// The saved settings, under the keys LittleRouteApp observes.
     init(savedIn defaults: UserDefaults) {
         self.init()
-        enabled = defaults.bool(forKey: "adaptationEnabled")
-        backgroundEnabled = defaults.bool(forKey: "backgroundAdaptationEnabled")
+        enabled = defaults.bool(forKey: SettingsKey.adaptationEnabled)
+        backgroundEnabled = defaults.bool(forKey: SettingsKey.backgroundAdaptationEnabled)
         locked = defaults.bool(forKey: ContextHold.key)
-        lowEnergy = defaults.bool(forKey: "lowEnergy")
-        dwell = defaults.object(forKey: "zoneDwell") as? Double ?? dwell
-        transition = defaults.string(forKey: "musicTransition").flatMap(MusicTransition.init(rawValue:)) ?? transition
+        lowEnergy = defaults.bool(forKey: SettingsKey.lowEnergy)
+        dwell = defaults.object(forKey: SettingsKey.zoneDwell) as? Double ?? dwell
+        transition = defaults.string(forKey: SettingsKey.musicTransition).flatMap(MusicTransition.init(rawValue:)) ?? transition
         forced = DebugMode.forcedContext(enabled: defaults.bool(forKey: DebugMode.enabledKey),
                                          key: defaults.string(forKey: DebugMode.contextKey) ?? "")
     }
