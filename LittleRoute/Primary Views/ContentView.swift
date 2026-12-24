@@ -7,13 +7,15 @@ struct ContentView: View {
     @Environment(LocationHandler.self) private var location
     @Environment(ContextDetector.self) private var detector
     @AppStorage("adaptationEnabled") private var adaptationEnabled = false
-    @AppStorage("contextLocked") private var contextLocked = false
+    @AppStorage(ContextHold.key) private var contextLocked = false
     @State private var path: [Route] = []
     @State private var showMap = false
     @State private var showSettings = false
     @State private var loading = !PlaybackCoordinator.isTesting ||
         ProcessInfo.processInfo.arguments.contains("--loading-screen")
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var held: Bool { adaptationEnabled && contextLocked }
 
     private var covered: Bool { !path.isEmpty || showMap || showSettings }
 
@@ -95,7 +97,7 @@ struct ContentView: View {
 
     private var player: some View {
         PlayerScreen(context: audio.currentContext, pose: located ? nil : .at(audio.currentContext),
-                     onSettings: { showSettings = true }) {
+                     onSettings: { showSettings = true }, onRelease: held ? { ContextHold.release() } : nil) {
             let spinning = !audio.isPaused && !covered
             if located {
                 MapDisc(detector: detector, location: location.currentLocation, context: audio.currentContext,
@@ -117,8 +119,7 @@ struct ContentView: View {
     @ViewBuilder
     private var tip: some View {
         if Walkthrough.isEnabled && !loading && !showMap && !showSettings {
-            switch Walkthrough.playerTip(located: located, canLocate: !locationRefused,
-                                         locked: adaptationEnabled && contextLocked) {
+            switch Walkthrough.playerTip(located: located, canLocate: !locationRefused, locked: held) {
             case .locate: TipCard(tip: LocateTip())
             case .map: TipCard(tip: MapTip())
             case .hold: TipCard(tip: HoldTip())
@@ -164,7 +165,7 @@ struct ContentView: View {
             return
         }
         Walkthrough.performed(LocateTip())
-        contextLocked = false
+        ContextHold.release()
         adaptationEnabled = true
         location.requestLocationAuthorization()
     }

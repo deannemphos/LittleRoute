@@ -7,7 +7,6 @@ struct ImportedScreen: View {
     private let audio = AudioPlayerManager.shared
     @Environment(\.musicPicker) private var musicPicker
     @Environment(\.modelContext) private var modelContext
-    @AppStorage("contextLocked") private var contextLocked = false
     @Query private var library: [Song]
 
     var body: some View {
@@ -82,8 +81,7 @@ struct ImportedScreen: View {
 
     private func play(_ added: [Song]) {
         guard let first = added.first else { return }
-        contextLocked = true
-        Walkthrough.playedByHand()
+        ContextHold.hold()
         audio.playFromLibrary(first, songs: added)
         path = []
     }

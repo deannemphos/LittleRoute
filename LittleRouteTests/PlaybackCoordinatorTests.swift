@@ -132,6 +132,42 @@ struct PlaybackCoordinatorTests {
         #expect(audio.songQueue.contains { $0.songName == "new-park" })
     }
 
+    @Test func aHeldContextGivesWayToTheDetectedOneWhenReleased() throws {
+        let schema = Schema(versionedSchema: SongSchemaV5.self)
+        let container = try ModelContainer(for: schema,
+            configurations: [ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)])
+        for context in ["beach", "park"] {
+            container.mainContext.insert(Song(title: context, songName: context, artist: "Test",
+                                              locations: [context], populationMin: 0, populationMax: 1))
+        }
+        try container.mainContext.save()
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let audio = AudioPlayerManager(managesSystemAudio: false)
+        let detector = ContextDetector(poiProvider: Provider(), initialContext: .park, store: Store(), weatherProvider: nil)
+        let coordinator = PlaybackCoordinator(detector: detector, audio: audio,
+                                              modelContext: container.mainContext, storeHealth: .onDisk)
+        var policy = AdaptationPolicy(enabled: true, authorization: .authorizedWhenInUse, precise: true)
+        coordinator.update(policy)
+        #expect(audio.currentContext == .park)
+
+        let library = try container.mainContext.fetch(FetchDescriptor<Song>())
+        ContextHold.play(.beach, songs: library, audio: audio, in: defaults)
+        policy.locked = defaults.bool(forKey: ContextHold.key)
+        coordinator.update(policy)
+        #expect(policy.locked)
+        #expect(audio.currentContext == .beach)
+
+        ContextHold.release(in: defaults)
+        policy.locked = defaults.bool(forKey: ContextHold.key)
+        coordinator.update(policy)
+        #expect(!policy.locked)
+        #expect(audio.currentContext == .park)
+        #expect(audio.songQueue.map(\.title) == ["park"])
+        detector.stop()
+    }
+
     @Test func debugContextOverridesDetectionUntilCleared() throws {
         let schema = Schema(versionedSchema: SongSchemaV5.self)
         let container = try ModelContainer(for: schema,
