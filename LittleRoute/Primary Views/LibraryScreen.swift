@@ -322,7 +322,7 @@ private struct LibraryContent: View {
             HStack(spacing: 0) {
                 Icon(.add, size: 20)
                 Text(verbatim: "\u{a0}\u{a0}\u{a0}\u{a0}").type(.label).accessibilityHidden(true)
-                Text("No songs in this playlist, add some to start listening!").type(.label)
+                Text("Add songs").type(.label)
                     .multilineTextAlignment(.leading)
             }
             .padding(.horizontal, Space.margin)
