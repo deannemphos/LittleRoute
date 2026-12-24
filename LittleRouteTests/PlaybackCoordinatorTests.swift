@@ -261,7 +261,7 @@ struct PlaybackCoordinatorTests {
         #expect(audio.currentContext == .park)
 
         let library = try container.mainContext.fetch(FetchDescriptor<Song>())
-        ContextHold.play(.beach, songs: library, audio: audio, in: defaults)
+        ContextHold.play(.beach, from: nil, songs: library, audio: audio, in: defaults)
         policy.locked = defaults.bool(forKey: ContextHold.key)
         coordinator.update(policy)
         #expect(policy.locked)
