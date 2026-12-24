@@ -88,6 +88,8 @@ struct LittleRouteApp: App {
         #endif
         let coordinator = PlaybackCoordinator(detector: detector, audio: audio, location: handler,
                                               modelContext: container.mainContext, storeHealth: health)
+        ShortcutActions.shared = ShortcutActions(coordinator: coordinator, audio: audio, location: handler,
+                                                 modelContext: container.mainContext, storeHealth: health)
         #if DEBUG
         if SampleLibrary.isRequested {
             SampleLibrary.install(in: container.mainContext, audio: audio)
