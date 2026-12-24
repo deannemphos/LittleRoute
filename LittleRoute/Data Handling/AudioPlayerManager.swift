@@ -40,6 +40,9 @@ class AudioPlayerManager: NSObject, AVAudioPlayerDelegate {
     var history: ListeningHistory
     var playlists: PlaylistStore
 
+    @ObservationIgnored private(set) var artwork: MPMediaItemArtwork?
+    @ObservationIgnored private var artworkTask: Task<Void, Never>?
+    @ObservationIgnored private let artworkLoader: ArtworkLoader?
     @ObservationIgnored private var recordedPlay = false
     @ObservationIgnored private var orderedQueue: [Song] = []
     /// Songs tagged All that follow a context's few matches.
@@ -75,6 +78,8 @@ class AudioPlayerManager: NSObject, AVAudioPlayerDelegate {
     @ObservationIgnored private let managesSystemAudio: Bool
     @ObservationIgnored private let saveChanges: (ModelContext) throws -> Void
 
+    typealias ArtworkLoader = @Sendable (_ songName: String, _ url: URL?) async -> UIImage?
+
     static let shared = AudioPlayerManager(positionStore: .standard)
 
     // Tests can supply their own players.
@@ -82,11 +87,14 @@ class AudioPlayerManager: NSObject, AVAudioPlayerDelegate {
          musicDirectory: URL = AudioPlayerManager.importedMusicDirectory,
          managesSystemAudio: Bool = true,
          positionStore: UserDefaults? = nil,
+         artworkLoader: ArtworkLoader? = nil,
          saveChanges: @escaping (ModelContext) throws -> Void = { try $0.save() }) {
         self.playerFactory = playerFactory
         self.musicDirectory = musicDirectory
         self.managesSystemAudio = managesSystemAudio
         self.positionStore = positionStore
+        let systemLoader: ArtworkLoader = { await CoverArt.nowPlaying(songName: $0, url: $1) }
+        self.artworkLoader = artworkLoader ?? (managesSystemAudio ? systemLoader : nil)
         self.history = ListeningHistory(store: positionStore)
         self.playlists = PlaylistStore(store: positionStore)
         self.saveChanges = saveChanges
@@ -101,6 +109,7 @@ class AudioPlayerManager: NSObject, AVAudioPlayerDelegate {
     deinit {
         transitionTask?.cancel()
         sleepTask?.cancel()
+        artworkTask?.cancel()
         NotificationCenter.default.removeObserver(self)
     }
 
@@ -163,6 +172,8 @@ class AudioPlayerManager: NSObject, AVAudioPlayerDelegate {
                            name: AVAudioSession.interruptionNotification, object: session)
         center.addObserver(self, selector: #selector(handleRouteChange(_:)),
                            name: AVAudioSession.routeChangeNotification, object: session)
+        center.addObserver(self, selector: #selector(mediaServicesReset(_:)),
+                           name: AVAudioSession.mediaServicesWereResetNotification, object: session)
         center.addObserver(self, selector: #selector(backgrounded(_:)),
                            name: UIApplication.didEnterBackgroundNotification, object: nil)
         center.addObserver(self, selector: #selector(foregrounded(_:)),
@@ -224,6 +235,30 @@ class AudioPlayerManager: NSObject, AVAudioPlayerDelegate {
         }
     }
 
+    @objc nonisolated private func mediaServicesReset(_ notification: Notification) {
+        DispatchQueue.main.async { [weak self] in self?.recoverFromMediaServicesReset() }
+    }
+
+    /// Every audio object is dead after a reset, so the current song gets a new player, paused.
+    func recoverFromMediaServicesReset() {
+        let song = currentSong
+        let modelContext = playingModelContext
+        let time = audioPlayer?.currentTime ?? 0
+        let (index, picked, leavingFiller, recorded) = (currentIndex, pickedSong, isLeavingFiller, recordedPlay)
+        cancelTransition()
+        clearPlayer()
+        if managesSystemAudio {
+            AudioGraph.shared.discard()
+            hasActivatedSession = false
+            configureAudioSession()
+        }
+        guard let song, withExtendedLifetime(modelContext, { prepare(song, at: index) }) else { return }
+        pickedSong = picked
+        isLeavingFiller = leavingFiller
+        recordedPlay = recorded
+        seek(to: time)
+    }
+
     private func setupRemoteCommands() {
         let center = MPRemoteCommandCenter.shared()
         center.playCommand.addTarget { [weak self] _ in
@@ -269,13 +304,27 @@ class AudioPlayerManager: NSObject, AVAudioPlayerDelegate {
             MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
             return
         }
-        MPNowPlayingInfoCenter.default().nowPlayingInfo = [
+        var info: [String: Any] = [
             MPMediaItemPropertyTitle: currentSong.title,
             MPMediaItemPropertyArtist: currentSong.artist ?? "Unknown Artist",
             MPMediaItemPropertyPlaybackDuration: songLength,
             MPNowPlayingInfoPropertyElapsedPlaybackTime: audioPlayer.currentTime,
             MPNowPlayingInfoPropertyPlaybackRate: isPaused ? 0.0 : 1.0
         ]
+        if let artwork { info[MPMediaItemPropertyArtwork] = artwork }
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+    }
+
+    private func loadArtwork(for song: Song) {
+        guard let artworkLoader else { return }
+        let name = song.songName
+        let url = Self.url(for: song, in: musicDirectory)
+        artworkTask = Task { [weak self] in
+            let image = await artworkLoader(name, url)
+            guard let self, !Task.isCancelled, let image else { return }
+            self.artwork = CoverArt.mediaArtwork(image)
+            self.updateNowPlayingInfo()
+        }
     }
 
     private func cancelTransition() {
@@ -764,6 +813,7 @@ class AudioPlayerManager: NSObject, AVAudioPlayerDelegate {
             currentTime = prepared.currentTime
             playbackError = nil
             updateNowPlayingInfo()
+            loadArtwork(for: song)
             return true
         } catch {
             clearPlayer()
@@ -776,6 +826,9 @@ class AudioPlayerManager: NSObject, AVAudioPlayerDelegate {
 
     private func clearPlayer() {
         stopPlaybackTimer()
+        artworkTask?.cancel()
+        artworkTask = nil
+        artwork = nil
         (audioPlayer as? AVAudioPlayer)?.delegate = nil
         audioPlayer?.stop()
         audioPlayer = nil
