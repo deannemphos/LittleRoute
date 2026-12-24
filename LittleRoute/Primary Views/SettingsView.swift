@@ -28,6 +28,7 @@ private struct PlaybackSettingsView: View {
     @AppStorage("zoneDwell") private var dwell = 30.0
     @AppStorage("musicTransition") private var transition = MusicTransition.fade
     @AppStorage("contextLocked") private var contextLocked = false
+    @AppStorage(Walkthrough.replayKey) private var replaysTips = false
     @AppStorage(DebugMode.enabledKey) private var debugMode = false
     @AppStorage(DebugMode.contextKey) private var debugContext = ""
     @State private var lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
@@ -76,6 +77,12 @@ private struct PlaybackSettingsView: View {
                 } footer: {
                     Text(lowPower ? "Low Power Mode is on, so LittleRoute is already saving energy."
                          : "Reduce activity to save battery. This also happens automatically in Low Power Mode.")
+                }
+                .paperRows()
+                Section {
+                    Toggle("Show Tips Again", isOn: $replaysTips)
+                } footer: {
+                    Text("Tips come back after you close LittleRoute and open it again.")
                 }
                 .paperRows()
                 StorageSection()

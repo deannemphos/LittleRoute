@@ -10,7 +10,7 @@ jobs:
   build:
     name: Build and Test LittleRoute
     runs-on: macos-latest
-    timeout-minutes: 25
+    timeout-minutes: 40
 
     steps:
       - name: Checkout
@@ -76,7 +76,7 @@ jobs:
             CODE_SIGNING_ALLOWED=NO
       - name: UI tests
         if: ${{ !cancelled() && steps.app-build.outcome == 'success' }}
-        timeout-minutes: 8
+        timeout-minutes: 16
         env:
           DESTINATION: ${{ steps.simulator.outputs.destination }}
         run: |

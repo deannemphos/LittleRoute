@@ -129,7 +129,9 @@ private struct LibraryContent: View {
             get: { addingTo != nil }, set: { if !$0 { addingTo = nil } }
         ), titleVisibility: .visible, presenting: addingTo) { song in
             ForEach(MusicContext.allCases.filter { !song.isTagged($0) }, id: \.self) { context in
-                Button(context.displayName) { tagging.add(context, to: [song]) }
+                Button(context.displayName) {
+                    if tagging.add(context, to: [song]) { Walkthrough.performed(DragTip()) }
+                }
             }
         }
         .task(id: searchInput) {
@@ -284,27 +286,35 @@ private struct LibraryContent: View {
 
     private func list(imported: [Song], shown: [Song], playlist: Playlist?) -> some View {
         ScrollView {
-            LazyVStack(spacing: 0) {
-                if imported.isEmpty && !audio.isImporting {
-                    SquareRow {
-                        ActionSquare(icon: .add, label: "Choose MP3s from Files", primary: true, action: musicPicker.open)
-                            .squareSpan(3)
+            VStack(spacing: 0) {
+                if showsTips(shown) { LibraryTips() }
+                LazyVStack(spacing: 0) {
+                    if imported.isEmpty && !audio.isImporting {
+                        SquareRow {
+                            ActionSquare(icon: .add, label: "Choose MP3s from Files", primary: true, action: musicPicker.open)
+                                .squareSpan(3)
+                        }
+                    } else if shown.isEmpty && !imported.isEmpty {
+                        Text(query.isEmpty ? "Nothing here yet" : "No matches").type(.body)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    } else if collection == .albums && album == nil {
+                        albumRows(shown)
+                    } else {
+                        ForEach(shown) { song in row(song, in: playlist) }
                     }
-                } else if shown.isEmpty && !imported.isEmpty {
-                    Text(query.isEmpty ? "Nothing here yet" : "No matches").type(.body)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                } else if collection == .albums && album == nil {
-                    albumRows(shown)
-                } else {
-                    ForEach(shown) { song in row(song, in: playlist) }
+                    if let playlist, !imported.isEmpty, searchInput == nil, album == nil { addSongsRow(to: playlist) }
                 }
-                if let playlist, !imported.isEmpty, searchInput == nil, album == nil { addSongsRow(to: playlist) }
             }
             .padding(.horizontal, Space.margin)
             .padding(.vertical, Space.s)
         }
         .scrollIndicators(.hidden)
         .fadesAtEdges()
+    }
+
+    private func showsTips(_ shown: [Song]) -> Bool {
+        Walkthrough.isEnabled && !shown.isEmpty && bubble == nil && searchInput == nil && audio.importSession == nil
+            && (collection != .albums || album != nil)
     }
 
     private var emptyPlaylist: some View {
@@ -395,6 +405,7 @@ private struct LibraryContent: View {
     private func play(_ song: Song) {
         playTap += 1
         contextLocked = true
+        Walkthrough.playedByHand()
         audio.playlists.activate(viewed?.id)
         audio.playFromLibrary(song, songs: audio.playable(songs))
     }
@@ -403,11 +414,15 @@ private struct LibraryContent: View {
 
     private func drop() {
         guard let (song, context) = drag.drop() else { return }
-        if tagging.add(context, to: [song]) { drag.pop(context) }
+        if tagging.add(context, to: [song]) {
+            drag.pop(context)
+            Walkthrough.performed(DragTip())
+        }
     }
 
     private func open(_ context: MusicContext, at origin: CGPoint, radius: CGFloat) {
         searching = false
+        Walkthrough.performed(BubbleTip())
         withAnimation(reduceMotion ? nil : Motion.bubble) {
             bubble = OpenBubble(context: context, origin: origin, radius: radius)
         }

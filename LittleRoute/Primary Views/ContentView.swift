@@ -29,6 +29,7 @@ struct ContentView: View {
         RouteStack(path: $path, showsProblems: !showMap && !showSettings) { screen.toolbarVisibility(.hidden, for: .navigationBar) }
             .sensoryFeedback(.selection, trigger: covered) { _, opening in opening }
             .onChange(of: covered, initial: true) { _, covered in audio.setProgressVisible(!covered) }
+            .onChange(of: contextLocked) { _, locked in if !locked { Walkthrough.unlocked() } }
             .onChange(of: audio.importSession?.isFinished) { showFirstResults() }
             .task(id: canIdle) {
                 idle = false
@@ -98,39 +99,71 @@ struct ContentView: View {
             let spinning = !audio.isPaused && !covered
             if located {
                 MapDisc(detector: detector, location: location.currentLocation, context: audio.currentContext,
-                        song: audio.currentSong, spinning: spinning) { showMap = true }
+                        song: audio.currentSong, spinning: spinning, action: openMap)
             } else {
                 BlankDisc(song: audio.currentSong, spinning: spinning, onLocate: locate)
-                    .accessibilityAction(named: "Open map") { showMap = true }
+                    .accessibilityAction(named: "Open map", openMap)
             }
         } deck: { height in
-            VStack(spacing: Space.s) {
-                NowPlaying(audio: audio, title: audio.currentSong?.title ?? "No songs for this place",
-                           artist: audio.currentSong.map { $0.artist ?? "Unknown artist" } ?? " ")
-                    .disabled(audio.songQueue.isEmpty)
-                Transport(audio: audio, height: height)
-                    .disabled(audio.songQueue.isEmpty)
-                SquareRow(height: Size.hit) {
-                    IconButton(icon: .queue, label: "Queue", filled: true) { path = [.queue] }
-                        .offset(x: -Space.l)
-                        .frame(maxWidth: .infinity)
-                        .accessibilityIdentifier("openQueue")
-                    Color.clear.accessibilityHidden(true)
-                    IconButton(icon: .library, label: "Library", filled: true) { path = [.library] }
-                        .offset(x: Space.l)
-                        .frame(maxWidth: .infinity)
-                        .accessibilityIdentifier("openLibrary")
-                }
+            VStack(spacing: 0) {
+                if height == nil { tip }
+                controls(height)
+            }
+            .overlay(alignment: .bottom) { if height != nil { tip } }
+        }
+    }
+
+    /// Takes the space above the controls, or covers them until closed where large text leaves none.
+    @ViewBuilder
+    private var tip: some View {
+        if Walkthrough.isEnabled && !loading && !showMap && !showSettings {
+            switch Walkthrough.playerTip(located: located, canLocate: !locationRefused,
+                                         locked: adaptationEnabled && contextLocked) {
+            case .locate: TipCard(tip: LocateTip())
+            case .map: TipCard(tip: MapTip())
+            case .hold: TipCard(tip: HoldTip())
+            case nil: EmptyView()
             }
         }
     }
 
+    private func controls(_ height: CGFloat?) -> some View {
+        VStack(spacing: Space.s) {
+            NowPlaying(audio: audio, title: audio.currentSong?.title ?? "No songs for this place",
+                       artist: audio.currentSong.map { $0.artist ?? "Unknown artist" } ?? " ")
+                .disabled(audio.songQueue.isEmpty)
+            Transport(audio: audio, height: height)
+                .disabled(audio.songQueue.isEmpty)
+            SquareRow(height: Size.hit) {
+                IconButton(icon: .queue, label: "Queue", filled: true) { path = [.queue] }
+                    .offset(x: -Space.l)
+                    .frame(maxWidth: .infinity)
+                    .accessibilityIdentifier("openQueue")
+                Color.clear.accessibilityHidden(true)
+                IconButton(icon: .library, label: "Library", filled: true) { path = [.library] }
+                    .offset(x: Space.l)
+                    .frame(maxWidth: .infinity)
+                    .accessibilityIdentifier("openLibrary")
+            }
+        }
+    }
+
+    private var locationRefused: Bool {
+        location.authorizationStatus == .denied || location.authorizationStatus == .restricted
+    }
+
+    private func openMap() {
+        Walkthrough.performed(MapTip())
+        showMap = true
+    }
+
     /// With access refused only iOS Settings can help; the map screen says so and links there.
     private func locate() {
-        guard location.authorizationStatus != .denied, location.authorizationStatus != .restricted else {
+        guard !locationRefused else {
             showMap = true
             return
         }
+        Walkthrough.performed(LocateTip())
         contextLocked = false
         adaptationEnabled = true
         location.requestLocationAuthorization()

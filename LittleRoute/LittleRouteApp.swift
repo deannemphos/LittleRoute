@@ -57,6 +57,7 @@ struct LittleRouteApp: App {
 
     init() {
         PaperBars.install()
+        Walkthrough.start()
         let (container, health) = Self.makeModelContainer()
         sharedModelContainer = container
         storeHealth = health
