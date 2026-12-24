@@ -29,11 +29,18 @@ struct AdaptationPolicy: Equatable {
     var transition: MusicTransition = .fade
     var forced: MusicContext?
 
-    func mode(playing: Bool) -> Mode {
-        guard enabled, hasMusic, !locked, forced == nil, precise, playing || !idle,
+    /// `tracking` is whether location is already running, and `recentlyPlaying` covers a brief pause.
+    func mode(playing: Bool, tracking: Bool = false, recentlyPlaying: Bool = false) -> Mode {
+        guard enabled, hasMusic, !locked, forced == nil, precise,
               authorization == .authorizedWhenInUse || authorization == .authorizedAlways else { return .off }
-        if backgroundEnabled, authorization == .authorizedAlways, playing { return .backgroundCapable }
-        return inBackground ? .off : .foreground
+        guard inBackground else {
+            if backgroundEnabled, playing || recentlyPlaying { return .backgroundCapable }
+            return playing || !idle ? .foreground : .off
+        }
+        guard backgroundEnabled else { return .off }
+        if authorization == .authorizedAlways { return playing ? .backgroundCapable : .off }
+        // Without Always, stopping here could not be undone until the app is opened.
+        return tracking && (playing || recentlyPlaying) ? .backgroundCapable : .off
     }
 }
 
@@ -54,14 +61,18 @@ final class PlaybackCoordinator {
     private var started = false
     private var adapting = false
     private var needsConfirmedQueue = true
+    private let pauseGrace: Duration
+    private var recentlyPlaying = false
+    private var pauseTask: Task<Void, Never>?
 
     init(detector: ContextDetector, audio: AudioPlayerManager, location: LocationHandler? = nil,
-         modelContext: ModelContext, storeHealth: ModelStoreHealth) {
+         modelContext: ModelContext, storeHealth: ModelStoreHealth, pauseGrace: Duration = .seconds(60)) {
         self.detector = detector
         self.audio = audio
         self.location = location
         self.modelContext = modelContext
         self.storeHealth = storeHealth
+        self.pauseGrace = pauseGrace
     }
 
     func update(_ policy: AdaptationPolicy) {
@@ -83,7 +94,8 @@ final class PlaybackCoordinator {
         do {
             var songs = try modelContext.fetch(FetchDescriptor<Song>())
             if songs.isEmpty { songs = audio.loadSongsFromBundle(modelContext: modelContext) }
-            audio.reloadQueue(newContext: policy.forced ?? detector.confirmedContext, shuffle: audio.isShuffled, songs: songs)
+            let context = policy.forced ?? Self.musicContext(for: detector.confirmedContext, in: audio.playable(songs))
+            audio.reloadQueue(newContext: context, shuffle: audio.isShuffled, songs: songs)
         } catch {
             audio.reportPlaybackError("Your music library could not be read. Please reopen LittleRoute to retry.")
             Log.library.error("Playback bootstrap could not read the library")
@@ -106,7 +118,9 @@ final class PlaybackCoordinator {
     }
 
     private func reconcile() {
-        let mode = policy.mode(playing: !audio.isPaused)
+        let playing = !audio.isPaused
+        trackPause(playing: playing)
+        let mode = policy.mode(playing: playing, tracking: adapting, recentlyPlaying: recentlyPlaying)
         let shouldAdapt = mode != .off
         if adapting != shouldAdapt {
             adapting = shouldAdapt
@@ -123,13 +137,37 @@ final class PlaybackCoordinator {
         location?.configure(mode, settled: settled, lowEnergy: policy.lowEnergy)
     }
 
+    private func trackPause(playing: Bool) {
+        if playing {
+            pauseTask?.cancel()
+            pauseTask = nil
+            recentlyPlaying = true
+        } else if recentlyPlaying, pauseTask == nil {
+            pauseTask = Task { [weak self, grace = pauseGrace] in
+                do { try await Task.sleep(for: grace) } catch { return }
+                guard let self, !Task.isCancelled else { return }
+                self.pauseTask = nil
+                self.recentlyPlaying = false
+                self.reconcile()
+            }
+        }
+    }
+
+    /// Car trips played Traveling before Driving started by itself, so its songs stand in until some are tagged Driving.
+    static func musicContext(for context: MusicContext, in songs: [Song]) -> MusicContext {
+        guard context == .driving, !songs.contains(where: { $0.isTagged(.driving) }),
+              songs.contains(where: { $0.isTagged(.traveling) }) else { return context }
+        return .traveling
+    }
+
     private func apply(_ context: MusicContext) {
         guard !storeHealth.isDegraded else { return }
         do {
             let library = ModelContext(modelContext.container)
             try withExtendedLifetime(library) {
                 let songs = try library.fetch(FetchDescriptor<Song>())
-                audio.switchContext(to: context, songs: songs,
+                let target = policy.forced ?? Self.musicContext(for: context, in: audio.playable(songs))
+                audio.switchContext(to: target, songs: songs,
                                     fadeDuration: policy.transition == .fade ? 1.5 : 0,
                                     finishCurrent: policy.transition == .finish)
             }

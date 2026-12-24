@@ -70,7 +70,7 @@ struct PlaybackCoordinatorTests {
         detector.stop()
     }
 
-    @Test func backgroundRequiresExplicitOptInAlwaysAndPlayback() {
+    @Test func backgroundRequiresExplicitOptInAndPlayback() {
         var policy = AdaptationPolicy(enabled: true, authorization: .authorizedWhenInUse, precise: true)
         #expect(policy.mode(playing: false) == .foreground)
         policy.hasMusic = false
@@ -95,6 +95,92 @@ struct PlaybackCoordinatorTests {
         policy.precise = true
         policy.authorization = .denied
         #expect(policy.mode(playing: true) == .off)
+    }
+
+    @Test func whenInUseOnlyContinuesTrackingThatIsAlreadyRunning() {
+        var policy = AdaptationPolicy(enabled: true, backgroundEnabled: true, authorization: .authorizedWhenInUse,
+                                      precise: true)
+        #expect(policy.mode(playing: true) == .backgroundCapable)
+        #expect(policy.mode(playing: false) == .foreground)
+        #expect(policy.mode(playing: false, tracking: true, recentlyPlaying: true) == .backgroundCapable)
+        policy.inBackground = true
+        #expect(policy.mode(playing: true) == .off)
+        #expect(policy.mode(playing: true, tracking: true) == .backgroundCapable)
+        #expect(policy.mode(playing: false, tracking: true, recentlyPlaying: true) == .backgroundCapable)
+        #expect(policy.mode(playing: false, tracking: true) == .off)
+        #expect(policy.mode(playing: false, tracking: false, recentlyPlaying: true) == .off)
+        policy.authorization = .authorizedAlways
+        #expect(policy.mode(playing: false, tracking: true, recentlyPlaying: true) == .off)
+        policy.authorization = .authorizedWhenInUse
+        policy.backgroundEnabled = false
+        #expect(policy.mode(playing: true, tracking: true) == .off)
+    }
+
+    @Test func briefBackgroundPauseKeepsTrackingAndALongOneNeedsTheForeground() async throws {
+        let schema = Schema(versionedSchema: SongSchemaV5.self)
+        let container = try ModelContainer(for: schema,
+            configurations: [ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)])
+        let audio = AudioPlayerManager(managesSystemAudio: false)
+        let provider = Provider()
+        let detector = ContextDetector(poiProvider: provider, store: Store(), weatherProvider: nil)
+        let coordinator = PlaybackCoordinator(detector: detector, audio: audio, modelContext: container.mainContext,
+                                              storeHealth: .onDisk, pauseGrace: .milliseconds(300))
+        var policy = AdaptationPolicy(enabled: true, backgroundEnabled: true, authorization: .authorizedWhenInUse,
+                                      precise: true)
+        coordinator.update(policy)
+        audio.isPaused = false
+        coordinator.update(policy)
+        policy.inBackground = true
+        coordinator.update(policy)
+        #expect(provider.onLocationUpdate != nil)
+        audio.isPaused = true
+        coordinator.update(policy)
+        #expect(provider.onLocationUpdate != nil)
+        for _ in 0..<100 where provider.onLocationUpdate != nil { try await Task.sleep(for: .milliseconds(50)) }
+        #expect(provider.onLocationUpdate == nil)
+        audio.isPaused = false
+        coordinator.update(policy)
+        #expect(provider.onLocationUpdate == nil)
+        policy.inBackground = false
+        coordinator.update(policy)
+        #expect(provider.onLocationUpdate != nil)
+        audio.isPaused = true
+        policy.enabled = false
+        coordinator.update(policy)
+    }
+
+    @Test func drivingBorrowsTravelingSongsUntilItHasItsOwn() throws {
+        let schema = Schema(versionedSchema: SongSchemaV5.self)
+        let container = try ModelContainer(for: schema,
+            configurations: [ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)])
+        func add(_ name: String, _ context: MusicContext) throws {
+            container.mainContext.insert(Song(title: name, songName: name, artist: "Test",
+                                              locations: [context.storageKey], populationMin: 0, populationMax: 1))
+            try container.mainContext.save()
+        }
+        try add("anywhere", .all)
+        let audio = AudioPlayerManager(managesSystemAudio: false)
+        let detector = ContextDetector(poiProvider: Provider(), initialContext: .driving, store: Store(), weatherProvider: nil)
+        let coordinator = PlaybackCoordinator(detector: detector, audio: audio,
+                                              modelContext: container.mainContext, storeHealth: .onDisk)
+        var policy = AdaptationPolicy(enabled: true, authorization: .authorizedWhenInUse, precise: true)
+        func reapply() {
+            policy.locked = true
+            coordinator.update(policy)
+            policy.locked = false
+            coordinator.update(policy)
+        }
+        coordinator.update(policy)
+        #expect(audio.currentContext == .driving)
+        try add("road-trip", .traveling)
+        reapply()
+        #expect(audio.currentContext == .traveling)
+        #expect(audio.songQueue.map(\.songName) == ["road-trip"])
+        try add("motorway", .driving)
+        reapply()
+        #expect(audio.currentContext == .driving)
+        #expect(audio.songQueue.map(\.songName) == ["motorway"])
+        detector.stop()
     }
 
     @Test func unlockRestoresConfirmedQueueWithoutAnotherTransition() throws {

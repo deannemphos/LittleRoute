@@ -28,6 +28,8 @@ private struct PlaybackSettingsView: View {
     @AppStorage("zoneDwell") private var dwell = 30.0
     @AppStorage("musicTransition") private var transition = MusicTransition.fade
     @AppStorage("contextLocked") private var contextLocked = false
+    @AppStorage("askedForAlwaysLocation") private var askedForAlways = false
+    @Environment(\.openURL) private var openURL
     @AppStorage(Walkthrough.replayKey) private var replaysTips = false
     @AppStorage(DebugMode.enabledKey) private var debugMode = false
     @AppStorage(DebugMode.contextKey) private var debugContext = ""
@@ -124,17 +126,24 @@ private struct PlaybackSettingsView: View {
                     ActiveContextsView(contextDetector: contextDetector)
                 } label: {
                     LabeledContent("Active Contexts") {
-                        Text(contextDetector.disabledContexts.isEmpty ? "All" : "\(contextDetector.disabledContexts.count) off")
+                        let off = contextDetector.switchableContexts.count(where: contextDetector.disabledContexts.contains)
+                        Text(off == 0 ? "All" : "\(off) off")
                     }
                 }
                 .accessibilityIdentifier("activeContexts")
                 Toggle("Adapt in Background", isOn: $backgroundAdaptationEnabled)
                     .disabled(locationHandler.authorizationStatus != .authorizedWhenInUse &&
                               locationHandler.authorizationStatus != .authorizedAlways && !backgroundAdaptationEnabled)
-                if let settings = URL(string: UIApplication.openSettingsURLString),
-                   locationHandler.authorizationStatus == .denied || locationHandler.hasReducedAccuracy ||
-                   (backgroundAdaptationEnabled && locationHandler.authorizationStatus != .authorizedAlways) {
-                    Link("Review Location Access", destination: settings)
+                if let settings = URL(string: UIApplication.openSettingsURLString) {
+                    if locationHandler.authorizationStatus == .denied || locationHandler.hasReducedAccuracy {
+                        Link("Review Location Access", destination: settings)
+                    } else if backgroundAdaptationEnabled, locationHandler.authorizationStatus == .authorizedWhenInUse {
+                        // iOS shows this prompt only once.
+                        Button("Allow Always Access") {
+                            if askedForAlways { openURL(settings) } else { locationHandler.requestBackgroundAuthorization() }
+                            askedForAlways = true
+                        }
+                    }
                 }
             }
         } header: {
@@ -143,7 +152,7 @@ private struct PlaybackSettingsView: View {
             if !adaptationEnabled {
                 Text("Choose music manually, or allow LittleRoute to use your location to match music to nearby places.")
             } else {
-                Text("Lock keeps the current music context as you move. Variety favors contexts you hear less often. Adaptation needs Precise Location. To adapt while music plays in the background, allow Always access.")
+                Text("Lock keeps the current music context as you move. Variety favors contexts you hear less often. Adaptation needs Precise Location. In the background it runs while music plays. After a minute paused, open LittleRoute to start it again, or allow Always access.")
             }
         }
     }
@@ -191,7 +200,7 @@ private struct ActiveContextsView: View {
     var body: some View {
         Form {
             Section {
-                ForEach(ContextDetector.disableableContexts, id: \.self) { context in
+                ForEach(contextDetector.switchableContexts, id: \.self) { context in
                     Toggle(isOn: isEnabled(context)) {
                         Label { Text(context.displayName) } icon: { ContextIcon(context: context, size: 24) }
                     }
