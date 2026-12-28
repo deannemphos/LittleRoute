@@ -39,6 +39,9 @@ zone that has room; tap it for the full map. Before location is
 allowed a pin takes its place and asks. The track slides under a fixed playhead.
 The row under it names the playback device and opens the system route picker.
 
+On an open iPhone Duo the queue stays in the left third of the player. Settings, Library
+and the library's own buttons stack on the right edge instead. Other screens are unchanged.
+
 In Library, hold a song and drag it to a bubble to add that context. Tap a bubble
 to go inside, and double-tap a song there to take it out. Holding a song without
 moving opens Favorite, Play next and Delete. The sliders beside search hold

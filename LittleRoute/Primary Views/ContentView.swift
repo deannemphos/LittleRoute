@@ -11,6 +11,10 @@ struct ContentView: View {
     @State private var path: [Route] = []
     @State private var showMap = false
     @State private var showSettings = false
+    /// The queue's share of the screen while an iPhone Duo is open.
+    @State private var queueWidth: CGFloat?
+    /// The part of the side strip that the safe area does not already leave free.
+    @State private var sidePadding: CGFloat = 0
     @State private var loading = !PlaybackCoordinator.isTesting ||
         ProcessInfo.processInfo.arguments.contains("--loading-screen")
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -26,7 +30,20 @@ struct ContentView: View {
     }
 
     var body: some View {
+        let isPhone = UIDevice.current.userInterfaceIdiom == .phone
         RouteStack(path: $path, showsProblems: !showMap && !showSettings) { screen.toolbarVisibility(.hidden, for: .navigationBar) }
+            .onGeometryChange(for: CGFloat?.self) { proxy in
+                let insets = proxy.safeAreaInsets
+                let screen = CGSize(width: proxy.size.width + insets.leading + insets.trailing,
+                                    height: proxy.size.height + insets.top + insets.bottom)
+                return Unfolded.queueWidth(in: screen, isPhone: isPhone).map { $0 - insets.leading }
+            } action: { width in
+                queueWidth = width
+                if width != nil, path == [.queue] { path = [] }
+            }
+            .onGeometryChange(for: CGFloat.self) { max(0, Unfolded.sideWidth - $0.safeAreaInsets.trailing) }
+                action: { sidePadding = $0 }
+            .environment(\.edgePadding, queueWidth == nil ? nil : sidePadding)
             .sensoryFeedback(.selection, trigger: covered) { _, opening in opening }
             .onChange(of: covered, initial: true) { _, covered in audio.setProgressVisible(!covered) }
             .onChange(of: audio.importSession?.isFinished) { showFirstResults() }
@@ -70,7 +87,17 @@ struct ContentView: View {
                    detail: "Nothing was deleted. Close LittleRoute and open it again.")
                 .accessibilityIdentifier("libraryStoreWarning")
         } else if audio.hasLibrarySongs {
-            player
+            let context = audio.currentContext
+            HStack(spacing: 0) {
+                if let queueWidth { QueueTray().frame(width: queueWidth) }
+                player
+                    .safeAreaPadding(.trailing, queueWidth == nil ? 0 : sidePadding)
+                    .overlay { if queueWidth != nil { sideButtons } }
+            }
+            .foregroundStyle(context.palette.ink)
+            .tint(context.palette.ink)
+            .environment(\.palette, context.palette)
+            .animation(reduceMotion ? nil : Motion.context, value: context)
         } else if let session = audio.importSession, !session.isFinished {
             ImportScreen(session: session, onStop: audio.cancelImport)
         } else {
@@ -94,7 +121,7 @@ struct ContentView: View {
 
     private var player: some View {
         PlayerScreen(context: audio.currentContext, pose: located ? nil : .at(audio.currentContext),
-                     onSettings: { showSettings = true }) {
+                     onSettings: queueWidth == nil ? { showSettings = true } : nil) {
             let spinning = !audio.isPaused && !covered
             if located {
                 MapDisc(detector: detector, location: location.currentLocation, context: audio.currentContext,
@@ -110,18 +137,33 @@ struct ContentView: View {
                     .disabled(audio.songQueue.isEmpty)
                 Transport(audio: audio, height: height)
                     .disabled(audio.songQueue.isEmpty)
-                SquareRow(height: Size.hit) {
-                    IconButton(icon: .queue, label: "Queue", filled: true) { path = [.queue] }
-                        .offset(x: -Space.l)
-                        .frame(maxWidth: .infinity)
-                        .accessibilityIdentifier("openQueue")
-                    Color.clear.accessibilityHidden(true)
-                    IconButton(icon: .library, label: "Library", filled: true) { path = [.library] }
-                        .offset(x: Space.l)
-                        .frame(maxWidth: .infinity)
-                        .accessibilityIdentifier("openLibrary")
+                if queueWidth == nil {
+                    SquareRow(height: Size.hit) {
+                        IconButton(icon: .queue, label: "Queue", filled: true) { path = [.queue] }
+                            .offset(x: -Space.l)
+                            .frame(maxWidth: .infinity)
+                            .accessibilityIdentifier("openQueue")
+                        Color.clear.accessibilityHidden(true)
+                        libraryButton
+                            .offset(x: Space.l)
+                            .frame(maxWidth: .infinity)
+                    }
                 }
             }
+        }
+    }
+
+    private var libraryButton: some View {
+        IconButton(icon: .library, label: "Library", filled: true) { path = [.library] }
+            .accessibilityIdentifier("openLibrary")
+    }
+
+    /// Settings and Library, on the right edge of an open iPhone Duo.
+    private var sideButtons: some View {
+        EdgeButtons {
+            IconButton(icon: .settings, label: "Settings") { showSettings = true }
+                .accessibilityIdentifier("openSettings")
+            libraryButton
         }
     }
 

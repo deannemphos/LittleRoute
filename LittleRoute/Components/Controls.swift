@@ -16,7 +16,7 @@ struct IconButton: View {
             presses += 1
             action()
         } label: {
-            let icon = Icon(icon, trigger: presses)
+            Icon(icon, trigger: presses)
                 .foregroundStyle(isOn == false ? palette.sub : palette.ink)
                 .frame(width: Size.hit, height: Size.hit)
                 .overlay(alignment: .bottom) {
@@ -24,11 +24,7 @@ struct IconButton: View {
                         Circle().fill(palette.ink).frame(width: 5, height: 5).padding(.bottom, 2)
                     }
                 }
-            if filled {
-                icon.surface(in: RoundedRectangle(cornerRadius: Radius.control))
-            } else {
-                icon
-            }
+                .modifier(ButtonFill(filled: filled))
         }
         .buttonStyle(PlayerButtonStyle())
         .accessibilityLabel(label)
@@ -36,6 +32,42 @@ struct IconButton: View {
         .accessibilityAddTraits(isOn == nil ? [] : .isToggle)
         .accessibilityShowsLargeContentViewer { Text(label) }
     }
+}
+
+/// The fill behind an icon. In `EdgeButtons` it is always there, and flat on the side that touches the screen's edge.
+struct ButtonFill: ViewModifier {
+    var filled = false
+    @Environment(\.onScreenEdge) private var onScreenEdge
+
+    func body(content: Content) -> some View {
+        if onScreenEdge {
+            content.surface(in: UnevenRoundedRectangle(topLeadingRadius: Radius.control,
+                                                       bottomLeadingRadius: Radius.control))
+        } else if filled {
+            content.surface(in: RoundedRectangle(cornerRadius: Radius.control))
+        } else {
+            content
+        }
+    }
+}
+
+/// Buttons stacked on the right edge of an open iPhone Duo. They move up for the keyboard.
+struct EdgeButtons<Content: View>: View {
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        VStack(spacing: Space.m) { content }
+            .environment(\.onScreenEdge, true)
+            .padding(.bottom, Unfolded.corner)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+            .ignoresSafeArea(.container)
+    }
+}
+
+extension EnvironmentValues {
+    @Entry fileprivate var onScreenEdge = false
+    /// Set while an iPhone Duo is open: the padding that keeps content clear of `EdgeButtons`.
+    @Entry var edgePadding: CGFloat?
 }
 
 /// A control square. In a `SquareRow` it can stretch over two or three columns.
