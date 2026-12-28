@@ -54,14 +54,13 @@ private struct PlaybackProgress: View {
         let time = dragged ?? min(audio.currentTime, audio.songLength)
         VStack(spacing: 0) {
             Scrubber(time: time, duration: audio.songLength, dragged: $dragged, onSeek: audio.seek)
-                .padding(.horizontal, -Space.margin)
                 .disabled(audio.songLength <= 0)
-            HStack(spacing: Space.s) {
+            HStack(alignment: .top, spacing: Space.s) {
                 Text(Self.clock(time)).type(.time).fixedSize()
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityHidden(true)
                 DeviceButton().layoutPriority(1)
-                Text(Self.clock(audio.songLength - time)).type(.time).fixedSize()
+                Text("-" + Self.clock(audio.songLength - time)).type(.time).fixedSize()
                     .frame(maxWidth: .infinity, alignment: .trailing)
                     .accessibilityHidden(true)
             }
@@ -75,65 +74,64 @@ private struct PlaybackProgress: View {
     }
 }
 
-/// The playhead stays in the centre and the track slides under it.
+/// A thin bar that fills from the left, with a round thumb. Tap or drag anywhere on it to seek.
 private struct Scrubber: View {
     let time: TimeInterval
     let duration: TimeInterval
     @Binding var dragged: TimeInterval?
     let onSeek: (TimeInterval) -> Void
 
-    private static let pointsPerSecond: CGFloat = 4
+    private static let track: CGFloat = 4
+    private static let thumb: CGFloat = 12
     @Environment(\.palette) private var palette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.effectsEnabled) private var effectsEnabled
-    @State private var dragStart: TimeInterval?
 
     var body: some View {
-        let past = CGFloat(time) * Self.pointsPerSecond
-        let ahead = CGFloat(max(0, duration - time)) * Self.pointsPerSecond
-        Color.clear
-            .overlay {
-                ZStack {
-                    Rectangle().fill(palette.sub.opacity(0.45))
-                        .frame(width: past, height: 4).offset(x: -past / 2)
-                    Rectangle().fill(palette.ink)
-                        .frame(width: ahead, height: 6).offset(x: ahead / 2)
-                }
-                .animation(glides ? .linear(duration: 0.5) : nil, value: time)
-                .fixedSize()
-                .frame(width: 0)
+        GeometryReader { proxy in
+            let travel = max(1, proxy.size.width - Self.thumb)
+            let x = duration > 0 ? travel * min(1, max(0, time / duration)) : 0
+            ZStack(alignment: .leading) {
+                Capsule().fill(palette.sub.opacity(0.35)).frame(height: Self.track)
+                Capsule().fill(palette.ink).frame(width: x + Self.thumb / 2, height: Self.track)
+                Circle().fill(palette.accent)
+                    .frame(width: Self.thumb, height: Self.thumb)
+                    .scaleEffect(dragged == nil ? 1 : 1.5)
+                    .animation(reduceMotion ? nil : Motion.swell, value: dragged == nil)
+                    .offset(x: x)
             }
-            .overlay { Rectangle().fill(palette.accent).frame(width: 5, height: 30) }
+            .animation(glides ? .linear(duration: 0.5) : nil, value: time)
             .frame(height: Size.scrubber)
-            .clipped()
-            .contentShape(Rectangle().inset(by: (Size.scrubber - Size.hit) / 2))
-            .gesture(drag)
-            .accessibilityElement()
-            .accessibilityLabel("Playback position")
-            .accessibilityValue("\(PlaybackProgress.clock(time)) of \(PlaybackProgress.clock(duration))")
-            .accessibilityIdentifier("playbackPosition")
-            .accessibilityAdjustableAction { direction in
-                switch direction {
-                case .increment: onSeek(time + 15)
-                case .decrement: onSeek(time - 15)
-                @unknown default: break
-                }
+            // Taller below than above, so it stays off the shuffle and repeat buttons.
+            .frame(height: Size.hit, alignment: .top)
+            .contentShape(Rectangle())
+            .gesture(drag(over: travel))
+        }
+        .frame(height: Size.scrubber)
+        .accessibilityElement()
+        .accessibilityLabel("Playback position")
+        .accessibilityValue("\(PlaybackProgress.clock(time)) of \(PlaybackProgress.clock(duration))")
+        .accessibilityIdentifier("playbackPosition")
+        .accessibilityAdjustableAction { direction in
+            switch direction {
+            case .increment: onSeek(time + 15)
+            case .decrement: onSeek(time - 15)
+            @unknown default: break
             }
+        }
     }
 
     private var glides: Bool { dragged == nil && !reduceMotion && effectsEnabled }
 
-    private var drag: some Gesture {
-        DragGesture(minimumDistance: 2)
-            .onChanged { value in
-                let start = dragStart ?? time
-                dragStart = start
-                dragged = min(duration, max(0, start - value.translation.width / Self.pointsPerSecond))
-            }
-            .onEnded { _ in
-                if let dragged { onSeek(dragged) }
+    private func drag(over travel: CGFloat) -> some Gesture {
+        func target(_ value: DragGesture.Value) -> TimeInterval {
+            duration * min(1, max(0, (value.location.x - Self.thumb / 2) / travel))
+        }
+        return DragGesture(minimumDistance: 0)
+            .onChanged { dragged = target($0) }
+            .onEnded {
+                onSeek(target($0))
                 dragged = nil
-                dragStart = nil
             }
     }
 }
