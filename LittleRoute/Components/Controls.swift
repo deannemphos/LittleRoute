@@ -68,6 +68,8 @@ extension EnvironmentValues {
     @Entry fileprivate var onScreenEdge = false
     /// Set while an iPhone Duo is open: the padding that keeps content clear of `EdgeButtons`.
     @Entry var edgePadding: CGFloat?
+    /// True on an iPhone Duo, open or closed.
+    @Entry var isDuo = false
 }
 
 /// A control square. In a `SquareRow` it can stretch over two or three columns.

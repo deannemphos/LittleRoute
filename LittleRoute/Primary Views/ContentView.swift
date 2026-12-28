@@ -1,5 +1,13 @@
 import SwiftUI
 
+private extension GeometryProxy {
+    /// The size with the safe area included.
+    var screen: CGSize {
+        CGSize(width: size.width + safeAreaInsets.leading + safeAreaInsets.trailing,
+               height: size.height + safeAreaInsets.top + safeAreaInsets.bottom)
+    }
+}
+
 struct ContentView: View {
     @Binding var idle: Bool
     private let audio = AudioPlayerManager.shared
@@ -15,6 +23,7 @@ struct ContentView: View {
     @State private var queueWidth: CGFloat?
     /// The part of the side strip that the safe area does not already leave free.
     @State private var sidePadding: CGFloat = 0
+    @State private var isDuo = false
     @State private var loading = !PlaybackCoordinator.isTesting ||
         ProcessInfo.processInfo.arguments.contains("--loading-screen")
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -33,17 +42,16 @@ struct ContentView: View {
         let isPhone = UIDevice.current.userInterfaceIdiom == .phone
         RouteStack(path: $path, showsProblems: !showMap && !showSettings) { screen.toolbarVisibility(.hidden, for: .navigationBar) }
             .onGeometryChange(for: CGFloat?.self) { proxy in
-                let insets = proxy.safeAreaInsets
-                let screen = CGSize(width: proxy.size.width + insets.leading + insets.trailing,
-                                    height: proxy.size.height + insets.top + insets.bottom)
-                return Unfolded.queueWidth(in: screen, isPhone: isPhone).map { $0 - insets.leading }
+                Unfolded.queueWidth(in: proxy.screen, isPhone: isPhone).map { $0 - proxy.safeAreaInsets.leading }
             } action: { width in
                 queueWidth = width
                 if width != nil, path == [.queue] { path = [] }
             }
             .onGeometryChange(for: CGFloat.self) { max(0, Unfolded.sideWidth - $0.safeAreaInsets.trailing) }
                 action: { sidePadding = $0 }
+            .onGeometryChange(for: Bool.self) { Unfolded.isDuo($0.screen, isPhone: isPhone) } action: { isDuo = $0 }
             .environment(\.edgePadding, queueWidth == nil ? nil : sidePadding)
+            .environment(\.isDuo, isDuo)
             .sensoryFeedback(.selection, trigger: covered) { _, opening in opening }
             .onChange(of: covered, initial: true) { _, covered in audio.setProgressVisible(!covered) }
             .onChange(of: audio.importSession?.isFinished) { showFirstResults() }

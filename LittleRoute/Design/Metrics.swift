@@ -26,14 +26,19 @@ enum Size {
     static let content: CGFloat = 460
 }
 
-/// The layout for an iPhone Duo when it is open.
+/// The layout for an iPhone Duo, mostly for when it is open.
 enum Unfolded {
     /// The strip on the right, under the clock, that is kept for buttons.
     static let sideWidth: CGFloat = 84
     /// Keeps buttons on the edge clear of the screen's rounded corner.
     static let corner: CGFloat = 72
 
-    /// A third of the screen for the queue, or nil on any other screen. Other iPhones are under 500pt on their short side.
+    /// An iPhone Duo, open or closed. Other iPhones are at most 440pt on their short side.
+    static func isDuo(_ screen: CGSize, isPhone: Bool) -> Bool {
+        isPhone && min(screen.width, screen.height) >= 460
+    }
+
+    /// A third of an open Duo for the queue, or nil on any other screen.
     static func queueWidth(in screen: CGSize, isPhone: Bool) -> CGFloat? {
         isPhone && min(screen.width, screen.height) >= 560 ? screen.width / 3 : nil
     }
