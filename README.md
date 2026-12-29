@@ -66,6 +66,12 @@ Liquid Glass in Settings switches every filled control between solid, the defaul
 and glass (`Design/Surface.swift`). The Contexts selection panel is always glass.
 Reduce Transparency, Low Energy and Low Power Mode keep everything solid.
 
+Background in Settings picks the original art, flat 3D models, or the same models with
+grease pencil outlines. Only the five watercolor contexts have 3D versions. The models are in
+`art/backgrounds/backgrounds.blend`, which `build.py` beside it generates and renders:
+`blender -b --factory-startup -P art/backgrounds/build.py` (Blender 4.5). It overwrites edits
+made in the `.blend`.
+
 [Plus Jakarta Sans](https://github.com/google/fonts/tree/main/ofl/plusjakartasans)
 is bundled under the [SIL Open Font License](LittleRoute/PlusJakartaSans-OFL.txt).
 
