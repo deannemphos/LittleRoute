@@ -23,6 +23,9 @@ enum Log {
     // WeatherKit.
     static let weather = Logger(subsystem: subsystem, category: "weather")
 
+    // Tips.
+    static let walkthrough = Logger(subsystem: subsystem, category: "walkthrough")
+
     // Schema migrations.
     static let migration = Logger(subsystem: subsystem, category: "migration")
 

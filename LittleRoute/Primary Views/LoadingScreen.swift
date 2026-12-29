@@ -1,10 +1,11 @@
 import SwiftUI
 
-/// Context icons dancing on a blank screen while the first screen lays out behind it.
+/// Context icons dancing on a blank screen when the first screen keeps you waiting.
 struct LoadingScreen: View {
-    static let duration = 4 * hop
+    static let patience: TimeInterval = 0.3
+    static let hop: TimeInterval = 0.4
+    static let mostHops = 20
 
-    private static let hop: TimeInterval = 0.4
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.effectsEnabled) private var effectsEnabled
     @State private var contexts = MusicContext.allCases.shuffled()

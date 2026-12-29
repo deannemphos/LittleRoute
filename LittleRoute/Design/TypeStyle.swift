@@ -7,6 +7,14 @@ enum TypeStyle {
         case light = "PlusJakartaSans-Regular_Light"
         case regular = "PlusJakartaSans-Regular"
         case bold = "PlusJakartaSans-Regular_Bold"
+
+        func adapted(boldText: Bool, increasedContrast: Bool) -> Weight {
+            switch self {
+            case .light: boldText || increasedContrast ? .regular : .light
+            case .regular: boldText ? .bold : .regular
+            case .bold: .bold
+            }
+        }
     }
 
     var weight: Weight {
@@ -75,6 +83,8 @@ private struct TypeStyleModifier: ViewModifier {
     private let style: TypeStyle
     private let weight: TypeStyle.Weight
     @ScaledMetric private var size: CGFloat
+    @Environment(\.legibilityWeight) private var legibilityWeight
+    @Environment(\.colorSchemeContrast) private var contrast
 
     init(_ style: TypeStyle, weight: TypeStyle.Weight) {
         self.style = style
@@ -84,6 +94,7 @@ private struct TypeStyleModifier: ViewModifier {
 
     func body(content: Content) -> some View {
         let leading = style.lineHeight / style.size * size - Self.naturalLineHeight * size
+        let weight = self.weight.adapted(boldText: legibilityWeight == .bold, increasedContrast: contrast == .increased)
         let font = Font.custom(weight.rawValue, fixedSize: size)
         content
             .font(style == .time ? font.monospacedDigit() : font)

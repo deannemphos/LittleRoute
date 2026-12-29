@@ -14,6 +14,12 @@ struct ContextClassifierTests {
         #expect(ContextClassifier.context(for: .restaurant) == .restaurant)
         #expect(ContextClassifier.context(for: .park) == .park)
         #expect(ContextClassifier.context(for: .airport) == .city)
+        for category in [MKPointOfInterestCategory.marina, .kayaking, .fishing] {
+            #expect(ContextClassifier.context(for: category) == .water)
+        }
+        for category in [MKPointOfInterestCategory.hiking, .rockClimbing, .skiing] {
+            #expect(ContextClassifier.context(for: category) == .mountain)
+        }
         #expect(ContextClassifier.context(for: .nightlife) == .nightlife)
     }
 
@@ -22,55 +28,18 @@ struct ContextClassifierTests {
         #expect(ContextClassifier.context(for: nil) == nil)
     }
 
-    @Test func classifyReturnsNilWhenNoPlaces() {
-        let result = ContextClassifier.classify(places: [], userLocation: CLLocation(latitude: 0, longitude: 0))
-        #expect(result == nil)
-    }
-
-    @Test func classifyPicksOnlyPlaceWithinItsEffectiveRadius() {
-        let user = CLLocation(latitude: 0, longitude: 0)
-        let far = mapItem(category: .beach, latitude: 0.01, longitude: 0.01)
-        let near = mapItem(category: .store, metersEast: 60)
-
-        let result = ContextClassifier.classify(places: [far, near], userLocation: user)
-        #expect(result == .store)
-    }
-
-    @Test func largerContextCanOutscoreCloserCommonPlace() {
-        let user = CLLocation(latitude: 0, longitude: 0)
-        let park = mapItem(category: .park, metersEast: 150)
-        let restaurant = mapItem(category: .restaurant, metersEast: 50)
-
-        let evaluation = ContextClassifier.evaluate(places: [restaurant, park], userLocation: user)
-
-        #expect(evaluation.context == .park)
-        #expect(evaluation.scores[.park, default: 0] > evaluation.scores[.restaurant, default: 0])
-    }
-
-    @Test func nightlifeBeatsItsNeighborsOnlyUpClose() {
-        let user = CLLocation(latitude: 0, longitude: 0)
-        let restaurant = mapItem(category: .restaurant, metersEast: 10)
-        let hotel = mapItem(category: .hotel, metersEast: 60)
-
-        let atTheDoor = ContextClassifier.evaluate(
-            places: [mapItem(category: .nightlife, metersEast: 10), restaurant, hotel], userLocation: user)
-        #expect(atTheDoor.context == .nightlife)
-
-        let downTheStreet = ContextClassifier.evaluate(
-            places: [mapItem(category: .nightlife, metersEast: 100), restaurant, hotel], userLocation: user)
-        #expect(downTheStreet.context == .city)
-    }
-
     @Test func placesOutsideEffectiveRadiusRemainVisibleButDoNotScore() {
         let user = CLLocation(latitude: 0, longitude: 0)
         let restaurant = mapItem(category: .restaurant, metersEast: 75)
 
-        let evaluation = ContextClassifier.evaluate(places: [restaurant], userLocation: user)
+        let zones = ContextClassifier.zones(for: [restaurant], around: user)
 
-        #expect(evaluation.context == nil)
-        #expect(evaluation.scores.isEmpty)
-        #expect(evaluation.zones.count == 1)
-        #expect(evaluation.zones.first?.score == 0)
+        #expect(zones.count == 1)
+        #expect(zones.first?.score == 0)
+    }
+
+    @Test func everyMappedContextHasAProfile() {
+        #expect(Set(ContextClassifier.categoryMap.values) == Set(ContextClassifier.profiles.keys))
     }
 
     @Test func contextProfilesUseDifferentEffectiveRadii() {
@@ -101,40 +70,6 @@ struct ContextClassifierTests {
         #expect(beach! > 1.0)
     }
 
-    @Test func debtDiscountsAnOtherwiseWinningContext() {
-        let user = CLLocation(latitude: 0, longitude: 0)
-        let restaurant = mapItem(category: .restaurant, metersEast: 10)
-        let store = mapItem(category: .store, metersEast: 40)
-
-        let clean = ContextClassifier.evaluate(places: [restaurant, store], userLocation: user)
-        #expect(clean.context == .restaurant)
-        #expect(clean.contextIgnoringDebt == .restaurant)
-
-        let indebted = ContextClassifier.evaluate(
-            places: [restaurant, store],
-            userLocation: user,
-            debts: [.restaurant: ContextClassifier.maxDebt]
-        )
-        #expect(indebted.context == .store)
-        // Without debt the restaurant still wins, so debt caused the switch.
-        #expect(indebted.contextIgnoringDebt == .restaurant)
-    }
-
-    @Test func debtAloneCannotForceASwitchWithoutACompetingZone() {
-        let user = CLLocation(latitude: 0, longitude: 0)
-        let restaurant = mapItem(category: .restaurant, metersEast: 10)
-
-        let evaluation = ContextClassifier.evaluate(
-            places: [restaurant],
-            userLocation: user,
-            debts: [.restaurant: ContextClassifier.maxDebt]
-        )
-
-        // Debt alone cannot remove the only context present.
-        #expect(evaluation.context == .restaurant)
-        #expect(evaluation.scores[.restaurant, default: 0] > 0)
-    }
-
     @Test func debtMultiplierIsClampedAndNeverZeroesAContext() {
         #expect(ContextClassifier.debtMultiplier(for: 0) == 1.0)
         #expect(ContextClassifier.debtMultiplier(for: ContextClassifier.maxDebt) == 1.0 - ContextClassifier.maxDebt)
@@ -152,10 +87,10 @@ struct ContextClassifierTests {
         // The same place, half a metre away.
         let secondPoll = mapItem(category: .restaurant, metersEast: 60.5, name: "Rosa's")
 
-        let first = ContextClassifier.evaluate(places: [firstPoll], userLocation: user)
-        let second = ContextClassifier.evaluate(places: [secondPoll], userLocation: user)
+        let first = ContextClassifier.zones(for: [firstPoll], around: user)
+        let second = ContextClassifier.zones(for: [secondPoll], around: user)
 
-        #expect(first.zones.first?.id == second.zones.first?.id)
+        #expect(first.first?.id == second.first?.id)
     }
 
     @Test func distinctPlacesTwentyMetresApartKeepDistinctZoneIDs() {
@@ -163,10 +98,10 @@ struct ContextClassifierTests {
         let rosas = mapItem(category: .restaurant, metersEast: 0, name: "Rosa's")
         let hanks = mapItem(category: .restaurant, metersEast: 20, name: "Hank's")
 
-        let evaluation = ContextClassifier.evaluate(places: [rosas, hanks], userLocation: user)
+        let zones = ContextClassifier.zones(for: [rosas, hanks], around: user)
 
-        #expect(evaluation.zones.count == 2)
-        #expect(evaluation.zones[0].id != evaluation.zones[1].id)
+        #expect(zones.count == 2)
+        #expect(zones[0].id != zones[1].id)
     }
 
     // Two places in one grid cell are told apart by name.
@@ -175,106 +110,19 @@ struct ContextClassifierTests {
         let bakery = mapItem(category: .bakery, metersEast: 30, name: "Unit A")
         let cafe = mapItem(category: .cafe, metersEast: 32, name: "Unit B")
 
-        let evaluation = ContextClassifier.evaluate(places: [bakery, cafe], userLocation: user)
+        let zones = ContextClassifier.zones(for: [bakery, cafe], around: user)
 
-        #expect(evaluation.zones.count == 2)
-        #expect(evaluation.zones[0].id != evaluation.zones[1].id)
+        #expect(zones.count == 2)
+        #expect(zones[0].id != zones[1].id)
     }
 
-    // MARK: External factors: weather
-
-    // The gym scores 0.96 here, above the weather's 0.5.
-    @Test func strongIndoorPOISurvivesRain() {
-        let user = CLLocation(latitude: 0, longitude: 0)
-        let gym = mapItem(category: .fitnessCenter, metersEast: 10)
-        let factors = ContextClassifier.Factors(weather: .rainy, speed: 1.5)
-
-        let evaluation = ContextClassifier.evaluate(places: [gym], userLocation: user, factors: factors)
-
-        #expect(evaluation.context == .gym)
-        #expect(evaluation.contextIgnoringDebt == .gym)
-        #expect(evaluation.scores[.rainy, default: 0] == ContextClassifier.weatherScore)
-    }
-
-    @Test func sittingInARestaurantSurvivesSnow() {
-        let user = CLLocation(latitude: 0, longitude: 0)
-        let restaurant = mapItem(category: .restaurant, metersEast: 5)
-        let factors = ContextClassifier.Factors(weather: .snowy, speed: 0)
-
-        let evaluation = ContextClassifier.evaluate(places: [restaurant], userLocation: user, factors: factors)
-        #expect(evaluation.context == .restaurant)
-    }
-
-    // With no places nearby, the weather wins.
-    @Test func openGroundInRainSelectsRainy() {
-        let user = CLLocation(latitude: 0, longitude: 0)
-        let factors = ContextClassifier.Factors(weather: .rainy, speed: 1.5)
-
-        let evaluation = ContextClassifier.evaluate(places: [], userLocation: user, factors: factors)
-
-        #expect(evaluation.context == .rainy)
-        #expect(evaluation.contextIgnoringDebt == .rainy)
-        #expect(evaluation.zones.isEmpty) // weather has no zone
-    }
-
-    @Test func openGroundInSnowSelectsSnowy() {
-        let user = CLLocation(latitude: 0, longitude: 0)
-        let evaluation = ContextClassifier.evaluate(
-            places: [],
-            userLocation: user,
-            factors: ContextClassifier.Factors(weather: .snowy, speed: 1.5)
-        )
-        #expect(evaluation.context == .snowy)
-    }
-
-    // A restaurant 50 m away scores only 0.20.
-    @Test func weaklyClaimedGroundLosesToRain() {
-        let user = CLLocation(latitude: 0, longitude: 0)
-        let restaurant = mapItem(category: .restaurant, metersEast: 50)
-        let factors = ContextClassifier.Factors(weather: .rainy, speed: 1.5)
-
-        let evaluation = ContextClassifier.evaluate(places: [restaurant], userLocation: user, factors: factors)
-
-        #expect(evaluation.context == .rainy)
-        // The restaurant is still scored and drawn.
-        #expect(evaluation.scores[.restaurant, default: 0] > 0)
-        #expect(evaluation.zones.count == 1)
-    }
-
-    // Rain lowers outdoor scores, so a beach can lose to it.
-    @Test func rainDampsOpenAirContextsEnoughToChangeTheWinner() {
-        let user = CLLocation(latitude: 0, longitude: 0)
-        let beach = mapItem(category: .beach, metersEast: 300) // 0.65 clear, 0.39 wet
-
-        let clear = ContextClassifier.evaluate(
-            places: [beach], userLocation: user,
-            factors: ContextClassifier.Factors(weather: .clear, speed: 1.5)
-        )
-        #expect(clear.context == .beach)
-
-        let wet = ContextClassifier.evaluate(
-            places: [beach], userLocation: user,
-            factors: ContextClassifier.Factors(weather: .rainy, speed: 1.5)
-        )
-        #expect(wet.context == .rainy)
-        #expect(wet.scores[.beach, default: 0] < clear.scores[.beach, default: 0])
-    }
-
-    // A nearby beach still wins in the rain.
-    @Test func dampingDoesNotEraseAContextYouAreStandingIn() {
-        let user = CLLocation(latitude: 0, longitude: 0)
-        let beach = mapItem(category: .beach, metersEast: 100) // 1.08 clear, 0.65 wet
-
-        let evaluation = ContextClassifier.evaluate(
-            places: [beach], userLocation: user,
-            factors: ContextClassifier.Factors(weather: .rainy, speed: 1.5)
-        )
-        #expect(evaluation.context == .beach)
-    }
+    // MARK: Weather
 
     @Test func weatherMultiplierSparesTheContextsWithARoof() {
         #expect(ContextClassifier.weatherMultiplier(for: .beach, in: .rainy) == ContextClassifier.outdoorWeatherMultiplier)
         #expect(ContextClassifier.weatherMultiplier(for: .park, in: .snowy) == ContextClassifier.outdoorWeatherMultiplier)
+        #expect(ContextClassifier.weatherMultiplier(for: .water, in: .rainy) == ContextClassifier.outdoorWeatherMultiplier)
+        #expect(ContextClassifier.weatherMultiplier(for: .mountain, in: .snowy) == ContextClassifier.outdoorWeatherMultiplier)
         #expect(ContextClassifier.weatherMultiplier(for: .gym, in: .rainy) == 1.0)
         #expect(ContextClassifier.weatherMultiplier(for: .restaurant, in: .rainy) == 1.0)
         #expect(ContextClassifier.weatherMultiplier(for: .store, in: .rainy) == 1.0)
@@ -303,82 +151,6 @@ struct ContextClassifierTests {
         #expect(ContextClassifier.weatherScore > restaurant / 2)
     }
 
-    // Debt applies to weather like any other context.
-    @Test func rainAccumulatesDebtLikeAnyOtherContext() {
-        let user = CLLocation(latitude: 0, longitude: 0)
-        let restaurant = mapItem(category: .restaurant, metersEast: 30) // scores 0.40
-        let factors = ContextClassifier.Factors(weather: .rainy, speed: 1.5)
-
-        let fresh = ContextClassifier.evaluate(places: [restaurant], userLocation: user, factors: factors)
-        #expect(fresh.context == .rainy) // 0.50 beats 0.40
-
-        let indebted = ContextClassifier.evaluate(
-            places: [restaurant],
-            userLocation: user,
-            debts: [.rainy: ContextClassifier.maxDebt],
-            factors: factors
-        )
-        #expect(indebted.context == .restaurant) // 0.25 loses to 0.40
-        #expect(indebted.contextIgnoringDebt == .rainy)
-    }
-
-    // MARK: External factors: speed
-
-    // Speed overrides weather.
-    @Test func speedBeatsRainAtHighwaySpeed() {
-        let user = CLLocation(latitude: 0, longitude: 0)
-        let beach = mapItem(category: .beach, metersEast: 50)
-        let factors = ContextClassifier.Factors(weather: .rainy, speed: 30)
-
-        let evaluation = ContextClassifier.evaluate(places: [beach], userLocation: user, factors: factors)
-
-        #expect(evaluation.context == .traveling)
-        #expect(evaluation.contextIgnoringDebt == .traveling)
-        #expect(!evaluation.zones.isEmpty)
-        // Weather is not scored at this speed.
-        #expect(evaluation.scores[.rainy] == nil)
-    }
-
-    @Test func speedBeatsSnowAtHighwaySpeed() {
-        let factors = ContextClassifier.Factors(weather: .snowy, speed: 30)
-        #expect(ContextClassifier.contextOverride(for: factors) == .traveling)
-    }
-
-    // Weather alone never overrides.
-    @Test func weatherIsNoLongerAHardOverride() {
-        #expect(ContextClassifier.contextOverride(for: ContextClassifier.Factors(weather: .rainy, speed: 1.5)) == nil)
-        #expect(ContextClassifier.contextOverride(for: ContextClassifier.Factors(weather: .snowy, speed: nil)) == nil)
-    }
-
-    @Test func speedAbove35mphClassifiesAsTraveling() {
-        let user = CLLocation(latitude: 0, longitude: 0)
-        let beach = mapItem(category: .beach, metersEast: 50)
-        let factors = ContextClassifier.Factors(weather: .clear, speed: 16) // ~36 mph
-
-        let evaluation = ContextClassifier.evaluate(places: [beach], userLocation: user, factors: factors)
-        #expect(evaluation.context == .traveling)
-    }
-
-    @Test func speedBelowThresholdDoesNotOverride() {
-        let walking = ContextClassifier.Factors(weather: .clear, speed: 1.5)
-        let driving33 = ContextClassifier.Factors(weather: .clear, speed: 15) // ~33.5 mph
-        #expect(ContextClassifier.contextOverride(for: walking) == nil)
-        #expect(ContextClassifier.contextOverride(for: driving33) == nil)
-    }
-
-    @Test func unknownFactorsDoNotOverride() {
-        #expect(ContextClassifier.contextOverride(for: ContextClassifier.Factors()) == nil)
-
-        let user = CLLocation(latitude: 0, longitude: 0)
-        let beach = mapItem(category: .beach, metersEast: 50)
-        let evaluation = ContextClassifier.evaluate(
-            places: [beach],
-            userLocation: user,
-            factors: ContextClassifier.Factors(weather: .clear, speed: 1.5)
-        )
-        #expect(evaluation.context == .beach)
-    }
-
     @Test func weatherKitConditionsBucketCorrectly() {
         #expect(WeatherKitProvider.bucket(.rain) == .rainy)
         #expect(WeatherKitProvider.bucket(.thunderstorms) == .rainy)
@@ -391,13 +163,12 @@ struct ContextClassifierTests {
         #expect(WeatherKitProvider.bucket(.windy) == .clear)
     }
 
-    @Test func classifyIgnoresUnmappablePlaces() {
+    @Test func unmappablePlacesMakeNoZone() {
         let user = CLLocation(latitude: 0, longitude: 0)
         let unmapped = mapItem(category: .police, latitude: 0.0001, longitude: 0.0001) // nearest, but has no context
         let beach = mapItem(category: .beach, metersEast: 200)
 
-        let result = ContextClassifier.classify(places: [unmapped, beach], userLocation: user)
-        #expect(result == .beach)
+        #expect(ContextClassifier.zones(for: [unmapped, beach], around: user).map(\.context) == [.beach])
     }
 
     private func mapItem(category: MKPointOfInterestCategory, latitude: Double, longitude: Double, name: String? = nil) -> MKMapItem {

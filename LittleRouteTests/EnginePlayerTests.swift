@@ -103,6 +103,22 @@ struct EnginePlayerTests {
         #expect(player.currentTime >= 2 && player.currentTime < 4)
     }
 
+    @Test func losingTheEngineKeepsThePositionWithoutOvershooting() async throws {
+        let fixture = try EngineFixture()
+        defer { fixture.cleanup() }
+        let player = try fixture.player(seconds: 30)
+        defer { player.stop() }
+        player.currentTime = 10
+        #expect(player.play())
+        AudioGraph.shared.engine?.stop()
+        try await Task.sleep(for: .milliseconds(300))
+        player.pause()
+        #expect(player.currentTime >= 10 && player.currentTime < 12)
+        let paused = player.currentTime
+        #expect(player.play())
+        #expect(player.currentTime >= paused)
+    }
+
     @Test func playingToTheEndReportsCompletionOnceAndParksAtTheEnd() async throws {
         let fixture = try EngineFixture()
         defer { fixture.cleanup() }

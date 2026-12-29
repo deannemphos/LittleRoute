@@ -5,9 +5,13 @@ import SwiftData
 struct BubbleScreen: View {
     let context: MusicContext
     let songs: [Song]
+    let playlistID: Playlist.ID?
     let tagging: SongTagging
     let actions: SongActions
     let onBack: () -> Void
+    private let audio = AudioPlayerManager.shared
+    @Query private var library: [Song]
+    @State private var plays = 0
     @State private var marked: PersistentIdentifier?
     @State private var lastTap: (id: PersistentIdentifier, at: Date)?
 
@@ -17,7 +21,14 @@ struct BubbleScreen: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            ScreenHeader(onBack: onBack)
+            ScreenHeader(onBack: onBack) {
+                if !songs.isEmpty {
+                    IconButton(icon: .play, label: "Play \(context.displayName)", filled: true, action: play)
+                        .disabled(audio.isImporting)
+                        .padding(.trailing, Space.gutter)
+                        .accessibilityIdentifier("playContext")
+                }
+            }
             ContextIcon(context: context, size: 72)
                 .padding(.top, -Space.margin)
                 .accessibilityElement()
@@ -27,11 +38,17 @@ struct BubbleScreen: View {
                 let available = min(proxy.size.width, Size.content) - 2 * Space.s
                 let width = typeSize.isAccessibilitySize ? available : min(120, (available - 12) / 3)
                 ScrollView {
-                    LazyVStack(spacing: 26) {
-                        ForEach(Array(rows.enumerated()), id: \.offset) { index, songs in
-                            row(songs, index: index, width: width)
+                    VStack(spacing: 0) {
+                        if Walkthrough.isEnabled && !songs.isEmpty && !audio.isImporting {
+                            TipCard(tip: RemoveTip(), gap: Space.xl)
+                        }
+                        LazyVStack(spacing: 26) {
+                            ForEach(Array(rows.enumerated()), id: \.offset) { index, songs in
+                                row(songs, index: index, width: width)
+                            }
                         }
                     }
+                    .frame(maxWidth: Size.content)
                     .padding(.horizontal, Space.s)
                     .padding(.top, Space.xl)
                     .padding(.bottom, 40)
@@ -40,13 +57,10 @@ struct BubbleScreen: View {
                 .scrollIndicators(.hidden)
                 .fadesAtEdges()
             }
-            Text(context.displayName.lowercased()).type(.display)
-                .lineLimit(1).minimumScaleFactor(0.5)
-                .padding(.horizontal, Space.margin)
-                .accessibilityHidden(true)
         }
         .screen(context.palette, swipesBack: false)
         .sensoryFeedback(.selection, trigger: marked)
+        .sensoryFeedback(.selection, trigger: plays)
         .accessibilityAction(.escape, onBack)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("bubbleScreen")
@@ -57,7 +71,7 @@ struct BubbleScreen: View {
             ForEach(Array(songs.enumerated()), id: \.element.persistentModelID) { column, song in
                 FloatingSong(song: song, context: context, isMarked: marked == song.persistentModelID,
                              onTap: { tap(song) }, onRemove: { remove(song) })
-                    .songMenu(song, actions: actions)
+                    .songMenu(song, actions: actions, inside: (context: context, onRemove: { remove(song) }))
                     .frame(width: width)
                     .offset(y: Self.drift[(index * 3 + column) % 6])
             }
@@ -76,6 +90,11 @@ struct BubbleScreen: View {
         return rows
     }
 
+    private func play() {
+        plays += 1
+        ContextHold.play(context, from: playlistID, songs: library, audio: audio)
+    }
+
     private func tap(_ song: Song) {
         let now = Date()
         let id = song.persistentModelID
@@ -90,6 +109,7 @@ struct BubbleScreen: View {
 
     private func remove(_ song: Song) {
         marked = nil
+        Walkthrough.performed(RemoveTip())
         tagging.remove(context, from: [song])
     }
 }

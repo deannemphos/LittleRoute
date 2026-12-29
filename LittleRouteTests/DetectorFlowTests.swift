@@ -17,9 +17,9 @@ final class DetectorFlowTests {
     }
 
     private final class Weather: WeatherProviding {
-        var requests: [(ContextClassifier.Factors.Condition?) -> Void] = []
+        var requests: [(ContextClassifier.Condition?) -> Void] = []
         func currentCondition(at location: CLLocation,
-                              completion: @escaping (ContextClassifier.Factors.Condition?) -> Void) {
+                              completion: @escaping (ContextClassifier.Condition?) -> Void) {
             requests.append(completion)
         }
     }
@@ -210,7 +210,7 @@ final class DetectorFlowTests {
             await detector.waitForPendingGeometry()
         }
         deliver(30, speed: 30, metersEast: 900)
-        #expect(detector.confirmedContext == .traveling)
+        #expect(detector.confirmedContext == .driving)
         detector.stop()
     }
 
@@ -241,7 +241,7 @@ final class DetectorFlowTests {
         for time in stride(from: 5.0, through: 25.0, by: 5) { deliver(time, speed: 20) }
         #expect(detector.confirmedContext == .all)
         deliver(30, speed: 20)
-        #expect(detector.confirmedContext == .traveling)
+        #expect(detector.confirmedContext == .driving)
         #expect(detector.musicReason == "High-speed travel")
         #expect(provider.requests.count == 1)
         detector.stop()
@@ -380,10 +380,169 @@ final class DetectorFlowTests {
 
     @Test func fallbackContextsCannotBeDisabled() {
         let detector = detector()
-        for context in [MusicContext.traveling, .all, .driving] {
+        for context in [MusicContext.traveling, .all] {
             detector.setContext(context, enabled: false)
         }
         #expect(detector.disabledContexts.isEmpty)
+    }
+
+    /// A detector that has seen `places` and `weather` from the origin.
+    private func observing(_ places: [MKMapItem], weather condition: ContextClassifier.Condition? = nil,
+                           speed: Double = 0, tiredOf indebted: MusicContext? = nil) async -> ContextDetector {
+        let weather = Weather()
+        let detector = ContextDetector(poiProvider: provider, initialContext: indebted ?? .all, store: Store(),
+                                       weatherProvider: weather)
+        detector.now = { self.clock }
+        clock = Date(timeIntervalSince1970: 1_000)
+        if indebted != nil {
+            detector.setVarietyEnabled(true)
+            detector.tickDebt(isMoving: true)
+            clock.addTimeInterval(ContextDetector.defaultDebtAccumulationDuration)
+            detector.tickDebt(isMoving: true)
+        }
+        deliver(clock.timeIntervalSince1970 - 1_000, speed: speed)
+        detector.start()
+        weather.requests.first?(condition)
+        provider.requests.last?(.success(places))
+        await detector.waitForPendingGeometry()
+        return detector
+    }
+
+    /// Distant gyms that keep nearby places at their unwidened radius and score nothing at the origin.
+    private var crowd: [MKMapItem] {
+        (0..<4).map { place(.fitnessCenter, metersEast: 200, metersNorth: Double($0) * 10) }
+    }
+
+    private func winner(_ detector: ContextDetector) -> MusicContext? {
+        ContextClassifier.winner(of: detector.contextScores)
+    }
+
+    @Test func largerContextOutscoresACloserCommonPlace() async {
+        let detector = await observing([place(.restaurant, metersEast: 50), place(.park, metersEast: 150)])
+        #expect(detector.geographicContext == .park)
+        #expect(detector.contextScores[.park] ?? 0 > detector.contextScores[.restaurant] ?? 0)
+        detector.stop()
+    }
+
+    @Test func nightlifeBeatsItsNeighborsOnlyUpClose() async {
+        let neighbors = [place(.restaurant, metersEast: 10), place(.hotel, metersEast: 60)] + crowd
+        let atTheDoor = await observing([place(.nightlife, metersEast: 10)] + neighbors)
+        #expect(atTheDoor.geographicContext == .nightlife)
+        atTheDoor.stop()
+        let downTheStreet = await observing([place(.nightlife, metersEast: 100)] + neighbors)
+        #expect(downTheStreet.geographicContext == .city)
+        downTheStreet.stop()
+    }
+
+    @Test func trailsAndMarinasStartTheirOwnContextInsideAPark() async {
+        for (category, context) in [(MKPointOfInterestCategory.marina, MusicContext.water), (.hiking, .mountain)] {
+            let detector = await observing([place(category, metersEast: 0), place(.park, metersEast: 60)])
+            #expect(detector.geographicContext == context)
+            detector.stop()
+        }
+    }
+
+    @Test func debtHandsGroundToACompetitorButNeverToNothing() async {
+        let detector = await observing([place(.restaurant, metersEast: 10), place(.store, metersEast: 40)] + crowd,
+                                       tiredOf: .restaurant)
+        #expect(detector.geographicContext == .restaurant)
+        #expect(winner(detector) == .store)
+        #expect(detector.musicReason == "Variety")
+        #expect(!detector.weatherInfluencesMusic)
+        detector.stop()
+
+        let alone = await observing([place(.restaurant, metersEast: 10)], tiredOf: .restaurant)
+        #expect(winner(alone) == .restaurant)
+        alone.stop()
+    }
+
+    @Test func indoorPlacesSurviveWeather() async {
+        for (category, condition) in [(MKPointOfInterestCategory.fitnessCenter, ContextClassifier.Condition.rainy),
+                                      (.restaurant, .snowy)] {
+            let detector = await observing([place(category, metersEast: 5)], weather: condition)
+            #expect(winner(detector) == ContextClassifier.context(for: category))
+            #expect(detector.contextScores[condition == .rainy ? .rainy : .snowy] == ContextClassifier.weatherScore)
+            #expect(!detector.weatherInfluencesMusic)
+            detector.stop()
+        }
+    }
+
+    @Test func weatherTakesOpenAndWeaklyClaimedGround() async {
+        for (condition, context) in [(ContextClassifier.Condition.rainy, MusicContext.rainy), (.snowy, .snowy)] {
+            let detector = await observing([], weather: condition)
+            #expect(detector.candidateContext == context)
+            #expect(detector.weatherInfluencesMusic)
+            #expect(detector.zones.isEmpty)
+            detector.stop()
+            #expect(!detector.weatherInfluencesMusic)
+        }
+        let edge = await observing([place(.restaurant, metersEast: 50)] + crowd, weather: .rainy)
+        #expect(edge.geographicContext == .restaurant)
+        #expect(edge.candidateContext == .rainy)
+        #expect(edge.contextScores[.restaurant] ?? 0 > 0)
+        edge.stop()
+    }
+
+    @Test func rainDampsOpenAirPlacesWithoutErasingTheOneYouAreIn() async {
+        let clear = await observing([place(.beach, metersEast: 300)], weather: .clear)
+        #expect(clear.candidateContext == .beach)
+        let dry = clear.contextScores[.beach] ?? 0
+        clear.stop()
+        let wet = await observing([place(.beach, metersEast: 300)], weather: .rainy)
+        #expect(wet.candidateContext == .rainy)
+        #expect(wet.contextScores[.beach] ?? 0 < dry)
+        wet.stop()
+        let near = await observing([place(.beach, metersEast: 100)], weather: .rainy)
+        #expect(near.candidateContext == .beach)
+        near.stop()
+    }
+
+    @Test func rainAccumulatesDebtLikeAnyOtherContext() async {
+        let places = [place(.restaurant, metersEast: 30)] + crowd
+        let fresh = await observing(places, weather: .rainy)
+        #expect(winner(fresh) == .rainy)
+        fresh.stop()
+        let tired = await observing(places, weather: .rainy, tiredOf: .rainy)
+        #expect(winner(tired) == .restaurant)
+        #expect(tired.musicReason == "Variety")
+        tired.stop()
+    }
+
+    @Test func speedChoosesDrivingOverPlacesAndWeather() async {
+        for (speed, context) in [(15.0, MusicContext.beach), (16, .driving), (30, .driving)] {
+            let detector = await observing([place(.beach, metersEast: 50)], weather: speed > 20 ? .rainy : .clear,
+                                           speed: speed)
+            #expect(detector.candidateContext == context)
+            #expect(detector.geographicContext == .beach)
+            #expect(detector.contextScores[.rainy] == nil)
+            #expect(!detector.weatherInfluencesMusic)
+            detector.stop()
+        }
+    }
+
+    @Test func disabledDrivingTravelsInstead() async {
+        let detector = await observing([place(.beach, metersEast: 50)], speed: 30)
+        #expect(detector.candidateContext == .driving)
+        detector.setContext(.driving, enabled: false)
+        await detector.waitForPendingGeometry()
+        #expect(detector.candidateContext == .traveling)
+        detector.setContext(.driving, enabled: true)
+        deliver(5, speed: 30)
+        #expect(detector.candidateContext == .driving)
+        detector.stop()
+    }
+
+    @Test func streetsAndTownsAreOfferedOnlyWithACustomPlace() throws {
+        let detector = detector()
+        #expect(detector.switchableContexts.contains(.driving))
+        #expect(!detector.switchableContexts.contains(.street))
+        #expect(!detector.switchableContexts.contains(.town))
+        let square = try #require(CustomPlace(name: "Square", latitude: 0, longitude: 0, contextKey: "town"))
+        detector.addCustomPlace(square)
+        #expect(detector.switchableContexts.contains(.town))
+        #expect(!detector.switchableContexts.contains(.street))
+        detector.removeCustomPlace(id: square.id)
+        #expect(!detector.switchableContexts.contains(.town))
     }
 
     @Test func customPlacesKeepTheirChosenRadius() async throws {

@@ -134,6 +134,13 @@ final class AudioGraph {
     func pause() {
         nodes?.engine.pause()
     }
+
+    /// The next song builds a new engine.
+    func discard() {
+        nodes?.engine.stop()
+        nodes = nil
+        players = 0
+    }
 }
 
 /// Plays one song on the shared engine. Cannot be reused after `stop()`.
@@ -148,17 +155,21 @@ final class EnginePlayer: SongPlayer {
     private let file: AVAudioFile
     private let sampleRate: Double
     private var startTime: TimeInterval = 0 // where the current schedule began
-    private var lastTime: TimeInterval = 0 // last known position
+    private var clock: PlayheadClock
+    private let now: @Sendable () -> TimeInterval
+    private var sampling: Task<Void, Never>?
     private var scheduleID = 0 // used to ignore outdated completions
     private var attached = false
     private var fade: Task<Void, Never>?
     private var configurationObserver: NSObjectProtocol?
 
-    init(url: URL) throws {
+    init(url: URL, now: @escaping @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }) throws {
+        self.now = now
         file = try AVAudioFile(forReading: url)
         sampleRate = file.processingFormat.sampleRate
         guard file.length > 0, sampleRate > 0 else { throw CocoaError(.fileReadCorruptFile) }
         duration = Double(file.length) / sampleRate
+        clock = PlayheadClock(duration: duration)
     }
 
     func prepareToPlay() -> Bool {
@@ -180,12 +191,12 @@ final class EnginePlayer: SongPlayer {
         if isPlaying { return true }
         node.stop() // also resets the node's clock
         scheduleID += 1
-        let first = min(AVAudioFramePosition(lastTime * sampleRate), file.length - 1)
+        let first = min(AVAudioFramePosition(clock.position(at: now()) * sampleRate), file.length - 1)
         startTime = Double(first) / sampleRate
         node.scheduleSegment(file, startingFrame: first,
                              frameCount: AVAudioFrameCount(clamping: file.length - first), at: nil,
                              completionCallbackType: .dataPlayedBack,
-                             completionHandler: Self.completion(for: self, schedule: scheduleID))
+                             completionHandler: Self.completion(for: self, schedule: scheduleID, now: now))
         // Playing on a stopped engine crashes.
         guard AudioGraph.shared.start() else {
             node.stop()
@@ -193,26 +204,57 @@ final class EnginePlayer: SongPlayer {
         }
         node.play()
         isPlaying = true
+        clock.start(at: now())
+        startSampling()
         return true
     }
 
     // Called on the engine's own queue, both at the end of the audio and on an early stop.
     nonisolated private static func completion(for player: EnginePlayer,
-                                               schedule: Int) -> AVAudioPlayerNodeCompletionHandler {
+                                               schedule: Int,
+                                               now: @escaping @Sendable () -> TimeInterval)
+        -> AVAudioPlayerNodeCompletionHandler {
         { [weak player] _ in
-            Task { @MainActor [weak player] in player?.finished(schedule: schedule) }
+            let time = now()
+            Task { @MainActor [weak player] in player?.finished(schedule: schedule, at: time) }
         }
     }
 
-    private func finished(schedule: Int) {
+    private func finished(schedule: Int, at time: TimeInterval) {
+        guard schedule == scheduleID, isPlaying else { return }
         // If the engine has stopped, this was an interruption or device change, not the end of the song.
-        guard schedule == scheduleID, isPlaying, AudioGraph.shared.engine?.isRunning == true else { return }
+        guard AudioGraph.shared.engine?.isRunning == true else {
+            clock.stop(at: time)
+            return
+        }
+        sampling?.cancel()
         isPlaying = false
-        lastTime = duration
+        clock.seek(to: duration)
         onFinish?(true)
     }
 
+    // Readings must stay closer together than PlayheadClock.maximumDrift, also in the background.
+    private func startSampling() {
+        sampling?.cancel()
+        sampling = Task { [weak self] in
+            while true {
+                do { try await Task.sleep(for: .seconds(5)) } catch { return }
+                guard let self else { return }
+                self.syncPosition()
+            }
+        }
+    }
+
+    private func syncPosition() {
+        guard isPlaying, let render = node.lastRenderTime,
+              let played = node.playerTime(forNodeTime: render), played.sampleRate > 0 else { return }
+        clock.sync(to: startTime + max(0, Double(played.sampleTime) / played.sampleRate), at: now())
+    }
+
     private func halt() {
+        syncPosition()
+        clock.stop(at: now())
+        sampling?.cancel()
         isPlaying = false
         scheduleID += 1
         node.stop()
@@ -226,7 +268,6 @@ final class EnginePlayer: SongPlayer {
 
     func pause() {
         guard isPlaying else { return }
-        _ = currentTime // save the position before the node resets
         halt()
         AudioGraph.shared.pause()
     }
@@ -245,14 +286,11 @@ final class EnginePlayer: SongPlayer {
 
     var currentTime: TimeInterval {
         get {
-            if isPlaying, let render = node.lastRenderTime,
-               let played = node.playerTime(forNodeTime: render), played.sampleRate > 0 {
-                lastTime = min(duration, startTime + max(0, Double(played.sampleTime) / played.sampleRate))
-            }
-            return lastTime
+            syncPosition()
+            return clock.position(at: now())
         }
         set {
-            lastTime = newValue.isFinite ? min(duration, max(0, newValue)) : 0
+            clock.seek(to: newValue)
             restartIfPlaying()
         }
     }

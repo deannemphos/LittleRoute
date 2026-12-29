@@ -5,9 +5,7 @@ import MapKit
 struct ContextClassifier {
     struct Profile {
         let effectiveRadius: CLLocationDistance
-
         let specificity: Double // higher for less common places, which weigh more
-        let debt: Double // baseline, added to the runtime debt in ContextDetector.debts
     }
 
     struct Zone: Identifiable {
@@ -23,39 +21,13 @@ struct ContextClassifier {
     // Places the user pinned outrank anything found through MapKit.
     static let customSpecificity: Double = 2.0
 
-    // Conditions beyond nearby places. Heart rate and running are not wired up yet.
-    struct Factors {
-        enum Condition: Equatable, Sendable {
-            case clear
-            case rainy
-            case snowy
-        }
-
-        var weather: Condition? = nil // from WeatherKit
-        var speed: CLLocationSpeed? = nil   // m/s, from CoreLocation
-        var heartRate: Int? = nil // @TODO: read from HealthKit (needs permission)
-        var isRunning: Bool? = nil // @TODO: read from HealthKit
+    enum Condition: Equatable, Sendable {
+        case clear, rainy, snowy
     }
 
-    // 35 mph in m/s. Above this the user is in a vehicle.
-    static let travelingSpeedThreshold: CLLocationSpeed = 35 * 0.44704
-
-    // Speed is the only override. Weather only adjusts scores.
-    static func contextOverride(for factors: Factors) -> MusicContext? {
-        if let speed = factors.speed, speed > travelingSpeedThreshold {
-            return .traveling
-        }
-        return nil
-    }
-
-    struct Evaluation {
-        let context: MusicContext?
-        // The winner without debt. If it differs from `context`, debt caused the switch.
-        let contextIgnoringDebt: MusicContext?
-        var factors: [Factors]? = nil
-        let scores: [MusicContext: Double]
-        let zones: [Zone]
-    }
+    // 35 mph in m/s. Above this the user is in a vehicle, until they slow below 30 mph.
+    static let drivingSpeedThreshold: CLLocationSpeed = 35 * 0.44704
+    static let drivingExitSpeed: CLLocationSpeed = 30 * 0.44704
 
     // Debt takes at most half of a score, so it cannot remove a context entirely.
     static let maxDebt: Double = 0.5
@@ -73,10 +45,10 @@ struct ContextClassifier {
     static let outdoorWeatherMultiplier: Double = 0.6
 
     // .city is excluded because most of its places are indoors.
-    static let outdoorContexts: Set<MusicContext> = [.beach, .park]
+    static let outdoorContexts: Set<MusicContext> = [.beach, .park, .water, .mountain]
 
     // The weather's own context, or nil in fair weather.
-    static func weatherContext(for condition: Factors.Condition?) -> MusicContext? {
+    static func weatherContext(for condition: Condition?) -> MusicContext? {
         switch condition {
         case .rainy: return .rainy
         case .snowy: return .snowy
@@ -85,14 +57,14 @@ struct ContextClassifier {
     }
 
     // How much the weather scales a context's score.
-    static func weatherMultiplier(for context: MusicContext, in condition: Factors.Condition?) -> Double {
+    static func weatherMultiplier(for context: MusicContext, in condition: Condition?) -> Double {
         guard weatherContext(for: condition) != nil else { return 1.0 }
         return outdoorContexts.contains(context) ? outdoorWeatherMultiplier : 1.0
     }
 
     // Scales outdoor scores and adds the weather as a candidate.
     static func applyWeather(to scores: [MusicContext: Double],
-                                     condition: Factors.Condition?) -> [MusicContext: Double] {
+                                     condition: Condition?) -> [MusicContext: Double] {
         guard let weather = weatherContext(for: condition) else { return scores }
 
         var adjusted: [MusicContext: Double] = [:]
@@ -107,14 +79,17 @@ struct ContextClassifier {
 
     // Larger, less common places reach further than common, compact ones.
     static let profiles: [MusicContext: Profile] = [
-        .beach: Profile(effectiveRadius: 600, specificity: 1.30, debt: 0.0),
-        .gym: Profile(effectiveRadius: 120, specificity: 1.05, debt: 0.0),
-        .restaurant: Profile(effectiveRadius: 70, specificity: 0.70, debt: 0.0),
-        .store: Profile(effectiveRadius: 90, specificity: 0.80, debt: 0.0),
-        .park: Profile(effectiveRadius: 600, specificity: 1.20, debt: 0.0),
-        .city: Profile(effectiveRadius: 400, specificity: 0.90, debt: 0.0),
+        .beach: Profile(effectiveRadius: 600, specificity: 1.30),
+        .gym: Profile(effectiveRadius: 120, specificity: 1.05),
+        .restaurant: Profile(effectiveRadius: 70, specificity: 0.70),
+        .store: Profile(effectiveRadius: 90, specificity: 0.80),
+        .park: Profile(effectiveRadius: 600, specificity: 1.20),
+        .city: Profile(effectiveRadius: 400, specificity: 0.90),
         // Outranks the places it usually sits among.
-        .nightlife: Profile(effectiveRadius: 170, specificity: 1.50, debt: 0.0),
+        .nightlife: Profile(effectiveRadius: 170, specificity: 1.50),
+        // Above parks, since trails and marinas often sit inside one.
+        .water: Profile(effectiveRadius: 400, specificity: 1.25),
+        .mountain: Profile(effectiveRadius: 600, specificity: 1.25),
     ]
 
     // The widest profile's radius. Places beyond it would score zero.
@@ -126,10 +101,16 @@ struct ContextClassifier {
     static let categoryMap: [MKPointOfInterestCategory: MusicContext] = {
         var map: [MKPointOfInterestCategory: MusicContext] = [:]
 
-        for category in [MKPointOfInterestCategory.beach, .marina, .surfing, .swimming, .kayaking, .fishing] {
+        for category in [MKPointOfInterestCategory.beach, .surfing, .swimming] {
             map[category] = .beach
         }
-        for category in [MKPointOfInterestCategory.fitnessCenter, .baseball, .basketball, .tennis, .soccer, .volleyball, .stadium, .skiing, .golf, .bowling] {
+        for category in [MKPointOfInterestCategory.marina, .kayaking, .fishing] {
+            map[category] = .water
+        }
+        for category in [MKPointOfInterestCategory.hiking, .rockClimbing, .skiing] {
+            map[category] = .mountain
+        }
+        for category in [MKPointOfInterestCategory.fitnessCenter, .baseball, .basketball, .tennis, .soccer, .volleyball, .stadium, .golf, .bowling] {
             map[category] = .gym
         }
         for category in [MKPointOfInterestCategory.restaurant, .cafe, .bakery, .brewery, .winery, .distillery] {
@@ -158,76 +139,16 @@ struct ContextClassifier {
         profiles[context]
     }
 
-    static func classify(places: [MKMapItem], userLocation: CLLocation?) -> MusicContext? {
-        evaluate(places: places, userLocation: userLocation).context
-    }
-
-    // Score = proximity × specificity × weather × debt. Speed above the threshold overrides the winner.
-    static func evaluate(places: [MKMapItem],
-                         userLocation: CLLocation?,
-                         debts: [MusicContext: Double] = [:],
-                         factors: Factors? = nil) -> Evaluation {
-        let override = factors.flatMap { contextOverride(for: $0) }
-
-        // Weather is ignored in a vehicle.
-        let condition: Factors.Condition? = override == nil ? factors?.weather : nil
-
-        guard let userLocation else {
-            // Without a location, only weather can score.
-            let scores = applyWeather(to: [:], condition: condition)
-            let observed = override ?? winner(of: scores)
-            return Evaluation(context: observed, contextIgnoringDebt: observed,
-                              factors: factors.map { [$0] }, scores: scores, zones: [])
-        }
-
-        var contributions: [MusicContext: [Double]] = [:]
-        var zones: [Zone] = []
-
-        for item in places {
+    static func zones(for places: [MKMapItem], around userLocation: CLLocation) -> [Zone] {
+        places.compactMap { item in
             guard let context = context(for: item.pointOfInterestCategory),
                   let profile = profile(for: context),
-                  let placeLocation = item.placemark.location else {
-                continue
-            }
-
-            let distance = userLocation.distance(from: placeLocation)
-            let proximity = max(0, 1 - (distance / profile.effectiveRadius))
-            let score = proximity * profile.specificity
-            zones.append(
-                Zone(
-                    id: zoneID(for: item, context: context),
-                    name: item.name ?? context.displayName,
-                    coordinate: item.placemark.coordinate,
-                    context: context,
-                    radius: profile.effectiveRadius,
-                    score: score
-                )
-            )
-            if score > 0 {
-                contributions[context, default: []].append(score)
-            }
+                  let placeLocation = item.placemark.location else { return nil }
+            let proximity = max(0, 1 - userLocation.distance(from: placeLocation) / profile.effectiveRadius)
+            return Zone(id: zoneID(for: item, context: context), name: item.name ?? context.displayName,
+                        coordinate: item.placemark.coordinate, context: context,
+                        radius: profile.effectiveRadius, score: proximity * profile.specificity)
         }
-
-        // The strongest place sets most of the score, so dense clusters do not win on count alone.
-        let poiScores = contributions.mapValues { ContextZoneGeometry.score(contributions: $0) }
-
-        // Weather applies before debt, so both winners below include it.
-        let rawScores = applyWeather(to: poiScores, condition: condition)
-
-        // Debt lowers the score of contexts that have been active for a while.
-        let scores = Dictionary(uniqueKeysWithValues: rawScores.map { (context, score) in
-            let debt = (debts[context] ?? 0) + (profile(for: context)?.debt ?? 0)
-            return (context, score * debtMultiplier(for: debt))
-        })
-
-        // Zones keep their unweathered scores and are returned even when speed overrides.
-        return Evaluation(
-            context: override ?? winner(of: scores),
-            contextIgnoringDebt: override ?? winner(of: rawScores),
-            factors: factors.map { [$0] },
-            scores: scores,
-            zones: zones
-        )
     }
 
     // Ties break on the storage key so the result is stable.

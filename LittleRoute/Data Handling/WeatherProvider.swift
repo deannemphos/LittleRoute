@@ -6,7 +6,7 @@ import os
 @MainActor
 protocol WeatherProviding {
     func currentCondition(at location: CLLocation,
-                          completion: @escaping (ContextClassifier.Factors.Condition?) -> Void)
+                          completion: @escaping (ContextClassifier.Condition?) -> Void)
     func cancel()
 }
 
@@ -22,7 +22,7 @@ final class WeatherKitProvider: WeatherProviding {
     private var failures = 0
 
     func currentCondition(at location: CLLocation,
-                          completion: @escaping (ContextClassifier.Factors.Condition?) -> Void) {
+                          completion: @escaping (ContextClassifier.Condition?) -> Void) {
         guard Date() >= nextAttempt else {
             completion(nil)
             return
@@ -50,7 +50,16 @@ final class WeatherKitProvider: WeatherProviding {
         request = nil
     }
 
-    nonisolated static func bucket(_ condition: WeatherCondition) -> ContextClassifier.Factors.Condition {
+    static func attribution() async -> WeatherAttribution? {
+        do {
+            return try await WeatherService.shared.attribution
+        } catch {
+            Log.weather.error("Weather attribution unavailable")
+            return nil
+        }
+    }
+
+    nonisolated static func bucket(_ condition: WeatherCondition) -> ContextClassifier.Condition {
         switch condition {
         case .drizzle, .rain, .heavyRain, .sunShowers,
              .isolatedThunderstorms, .scatteredThunderstorms, .thunderstorms,

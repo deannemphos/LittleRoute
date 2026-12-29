@@ -9,11 +9,21 @@ extension View {
             .font(TypeStyle.body.font)
             .foregroundStyle(Palette.paper.ink)
             .tint(Palette.paper.ink)
-            .preferredColorScheme(.light)
+            .toggleStyle(PaperToggleStyle())
+            .preferredColorScheme(Palette.paper.colorScheme)
     }
 
     func paperRows() -> some View {
         listRowBackground(Palette.paper.art)
+    }
+}
+
+/// The knob is always white, so a switch cannot turn white with the ink on night paper.
+private struct PaperToggleStyle: ToggleStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        Toggle(configuration)
+            .toggleStyle(.switch)
+            .tint(Palette.paper.isDark ? Palette.paper.accent : Palette.paper.ink)
     }
 }
 

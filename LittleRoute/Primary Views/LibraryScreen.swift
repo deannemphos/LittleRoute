@@ -21,6 +21,15 @@ enum LibrarySort: String, CaseIterable {
     }
 }
 
+extension AudioPlayerManager {
+    /// Keeps following the place, unlike playing one song by hand.
+    func play(playlist id: Playlist.ID?, songs: [Song]) {
+        let wasPaused = isPaused
+        activate(playlist: id, songs: songs)
+        if wasPaused { musicPlayPause() }
+    }
+}
+
 private enum Collection: String, CaseIterable {
     case all = "All songs", favorites = "Favorites", recent = "Recent", albums = "Albums"
 
@@ -44,7 +53,6 @@ private struct LibraryContent: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.surface) private var surface
     @Environment(\.edgePadding) private var edgePadding
-    @AppStorage("contextLocked") private var contextLocked = false
     @Query private var songs: [Song]
     @State private var viewedID: Playlist.ID?
     @State private var collection = Collection.all
@@ -117,6 +125,7 @@ private struct LibraryContent: View {
         .overlay {
             if let bubble {
                 BubbleScreen(context: bubble.context, songs: imported.filter { $0.isTagged(bubble.context) },
+                             playlistID: playlist?.id,
                              tagging: tagging, actions: actions, onBack: closeBubble)
                     .transition(reduceMotion ? .identity : .bubble(from: bubble.origin, radius: bubble.radius))
             }
@@ -134,7 +143,9 @@ private struct LibraryContent: View {
             get: { addingTo != nil }, set: { if !$0 { addingTo = nil } }
         ), titleVisibility: .visible, presenting: addingTo) { song in
             ForEach(MusicContext.allCases.filter { !song.isTagged($0) }, id: \.self) { context in
-                Button(context.displayName) { tagging.add(context, to: [song]) }
+                Button(context.displayName) {
+                    if tagging.add(context, to: [song]) { Walkthrough.performed(DragTip()) }
+                }
             }
         }
         .task(id: searchInput) {
@@ -251,7 +262,7 @@ private struct LibraryContent: View {
                 }
             }
         } label: {
-            Icon(.settings)
+            Icon(.filter)
                 .foregroundStyle(Palette.paper.ink)
                 .frame(width: Size.hit, height: Size.hit)
                 .modifier(ButtonFill())
@@ -296,21 +307,24 @@ private struct LibraryContent: View {
 
     private func list(imported: [Song], shown: [Song], playlist: Playlist?) -> some View {
         ScrollView {
-            LazyVStack(spacing: 0) {
-                if imported.isEmpty && !audio.isImporting {
-                    SquareRow {
-                        ActionSquare(icon: .add, label: "Choose MP3s from Files", primary: true, action: musicPicker.open)
-                            .squareSpan(3)
+            VStack(spacing: 0) {
+                if showsTips(shown) { LibraryTips() }
+                LazyVStack(spacing: 0) {
+                    if imported.isEmpty && !audio.isImporting {
+                        SquareRow {
+                            ActionSquare(icon: .add, label: "Choose MP3s from Files", primary: true, action: musicPicker.open)
+                                .squareSpan(3)
+                        }
+                    } else if shown.isEmpty && !imported.isEmpty {
+                        Text(query.isEmpty ? "Nothing here yet" : "No matches").type(.body)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    } else if collection == .albums && album == nil {
+                        albumRows(shown)
+                    } else {
+                        ForEach(shown) { song in row(song, in: playlist) }
                     }
-                } else if shown.isEmpty && !imported.isEmpty {
-                    Text(query.isEmpty ? "Nothing here yet" : "No matches").type(.body)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                } else if collection == .albums && album == nil {
-                    albumRows(shown)
-                } else {
-                    ForEach(shown) { song in row(song, in: playlist) }
+                    if let playlist, !imported.isEmpty, searchInput == nil, album == nil { addSongsRow(to: playlist) }
                 }
-                if let playlist, !imported.isEmpty, searchInput == nil, album == nil { addSongsRow(to: playlist) }
             }
             .padding(.horizontal, Space.margin)
             .padding(.vertical, Space.s)
@@ -319,12 +333,17 @@ private struct LibraryContent: View {
         .fadesAtEdges()
     }
 
+    private func showsTips(_ shown: [Song]) -> Bool {
+        Walkthrough.isEnabled && !shown.isEmpty && bubble == nil && searchInput == nil && audio.importSession == nil
+            && (collection != .albums || album != nil)
+    }
+
     private var emptyPlaylist: some View {
         Button { if let viewedID { path.append(.playlistSongs(viewedID)) } } label: {
             HStack(spacing: 0) {
                 Icon(.add, size: 20)
                 Text(verbatim: "\u{a0}\u{a0}\u{a0}\u{a0}").type(.label).accessibilityHidden(true)
-                Text("No songs in this playlist, add some to start listening!").type(.label)
+                Text("Add songs").type(.label)
                     .multilineTextAlignment(.leading)
             }
             .padding(.horizontal, Space.margin)
@@ -342,7 +361,7 @@ private struct LibraryContent: View {
         let id = viewed?.songIDs.isEmpty == false ? viewed?.id : nil
         return Button {
             playTap += 1
-            audio.activate(playlist: id, songs: songs)
+            audio.play(playlist: id, songs: songs)
         } label: {
             Icon(.play, size: 20)
                 .foregroundStyle(surface == .solid ? Palette.paper.ground : Palette.paper.ink)
@@ -406,7 +425,7 @@ private struct LibraryContent: View {
 
     private func play(_ song: Song) {
         playTap += 1
-        contextLocked = true
+        ContextHold.hold()
         audio.playlists.activate(viewed?.id)
         audio.playFromLibrary(song, songs: audio.playable(songs))
     }
@@ -415,11 +434,15 @@ private struct LibraryContent: View {
 
     private func drop() {
         guard let (song, context) = drag.drop() else { return }
-        if tagging.add(context, to: [song]) { drag.pop(context) }
+        if tagging.add(context, to: [song]) {
+            drag.pop(context)
+            Walkthrough.performed(DragTip())
+        }
     }
 
     private func open(_ context: MusicContext, at origin: CGPoint, radius: CGFloat) {
         searching = false
+        Walkthrough.performed(BubbleTip())
         withAnimation(reduceMotion ? nil : Motion.bubble) {
             bubble = OpenBubble(context: context, origin: origin, radius: radius)
         }

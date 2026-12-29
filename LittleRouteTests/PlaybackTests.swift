@@ -127,12 +127,12 @@ struct PlaybackTests {
         #expect(matching == nil)
     }
 
-    @Test func exactContextExcludesAllFallbackAndKeepsCallerOrder() {
+    @Test func exactMatchesComeBeforeAllAndKeepCallerOrder() {
         let library = [song("all"), song("beach", contexts: [.beach]),
                        song("both", contexts: [.beach, .gym]), song("gym", contexts: [.gym])]
         let manager = manager(loading: library, context: .beach)
         defer { stop(manager) }
-        #expect(manager.songQueue.map(\.songName) == ["beach", "both"])
+        #expect(manager.songQueue.map(\.songName) == ["beach", "both", "all"])
         #expect(manager.queueSource == .beach)
         #expect(manager.currentContext == .beach)
     }
@@ -305,7 +305,7 @@ struct PlaybackTests {
         manager.skip()
         manager.seek(to: 3)
         manager.reloadQueue(newContext: .beach, shuffle: false, songs: library)
-        #expect(manager.songQueue.map(\.songName) == ["c", "d", "e"])
+        #expect(manager.songQueue.map(\.songName) == ["c", "d", "e", "a", "b"])
         #expect(manager.currentSong === c)
         #expect(manager.currentTime >= 3)
         #expect(!manager.isPaused)
@@ -490,7 +490,7 @@ struct PlaybackTests {
         manager.switchContext(to: .beach, songs: library)
         #expect(manager.currentContext == .beach)
         #expect(manager.currentSong?.songName == "b")
-        #expect(manager.songQueue.map(\.songName) == ["b", "c"])
+        #expect(manager.songQueue.map(\.songName) == ["b", "c", "a"])
         #expect(manager.isPaused)
     }
 
@@ -635,13 +635,13 @@ struct PlaybackTests {
 
     @Test func failedLoadAfterFadeClearsStaleMetadata() async throws {
         let audio = PlaybackAudioFixture.wav()
-        let library = [song("good"), song("missing", contexts: [.beach])]
+        let library = [song("good", contexts: [.gym]), song("missing", contexts: [.beach])]
         let manager = AudioPlayerManager(playerFactory: { song in
             if song.songName == "missing" { throw CocoaError(.fileReadNoSuchFile) }
             return try AVAudioPlayer(data: audio)
         }, managesSystemAudio: false)
         defer { stop(manager) }
-        manager.reloadQueue(newContext: .all, shuffle: false, songs: library)
+        manager.reloadQueue(newContext: .gym, shuffle: false, songs: library)
         manager.musicPlayPause()
         manager.switchContext(to: .beach, songs: library, fadeDuration: 0.04)
         try await Task.sleep(for: .milliseconds(150))

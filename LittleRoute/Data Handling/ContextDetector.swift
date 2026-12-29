@@ -30,15 +30,17 @@ final class ContextDetector {
     nonisolated static let varietyDefaultsKey = "contextVarietyEnabled"
     nonisolated static let persistedStateVersion = 2
     nonisolated static let customPlacesDefaultsKey = "customPlaces"
-    // Weather, All and Traveling cannot be places.
+    // Weather, All, Driving and Traveling cannot be places.
     nonisolated static let customPlaceContexts: [MusicContext] = MusicContext.allCases.filter {
         !Set<MusicContext>([.all, .rainy, .snowy, .traveling, .driving]).contains($0)
     }
     nonisolated static let disabledContextsDefaultsKey = "disabledContexts"
     // Traveling is the fallback, so it cannot be turned off.
     nonisolated static let disableableContexts: [MusicContext] = MusicContext.allCases.filter {
-        customPlaceContexts.contains($0) || $0 == .rainy || $0 == .snowy
+        customPlaceContexts.contains($0) || [.rainy, .snowy, .driving].contains($0)
     }
+    // Nothing on the map identifies these, so only a custom place can start them.
+    nonisolated static let unmappedContexts: Set<MusicContext> = [.street, .town]
     private let coreRadius: Double = 370
     private let cacheLifetime: TimeInterval = 600
 
@@ -47,7 +49,7 @@ final class ContextDetector {
     private(set) var zones: [ContextClassifier.Zone] = []
     private(set) var snapshot: ContextZoneSnapshot?
     private(set) var contextScores: [MusicContext: Double] = [:]
-    private(set) var latestWeather: ContextClassifier.Factors.Condition?
+    private(set) var latestWeather: ContextClassifier.Condition?
     private(set) var debts: [MusicContext: Double] = [:]
     private(set) var varietyEnabled: Bool
     private(set) var isSearching = false
@@ -60,9 +62,18 @@ final class ContextDetector {
     private(set) var bufferExpiry: Date?
     private(set) var customPlaces: [CustomPlace] = []
     private(set) var disabledContexts: Set<MusicContext> = []
+    private var weatherChangedWinner = false
     private var transition: ContextTransitionState
 
     var candidateContext: MusicContext? { transition.candidate.flatMap(MusicContext.init(storageKey:)) }
+    var switchableContexts: [MusicContext] {
+        Self.disableableContexts.filter { context in
+            !Self.unmappedContexts.contains(context) || customPlaces.contains { $0.contextKey == context.storageKey }
+        }
+    }
+    var weatherInfluencesMusic: Bool {
+        weatherChangedWinner || confirmedContext == .rainy || confirmedContext == .snowy
+    }
     var candidateSince: Date? { transition.candidateSince }
     var canSwitchNow: Bool {
         candidateContext != nil && poiProvider?.currentLocation.map(isUsable) == true &&
@@ -258,6 +269,7 @@ final class ContextDetector {
         geographicContext = nil
         boundaryDistance = nil
         contextScores = [:]
+        weatherChangedWinner = false
         snapshot = nil
         zones = []
         cache = []
@@ -351,7 +363,7 @@ final class ContextDetector {
                 let searchedAt = self.now()
                 self.lastSearchSucceeded = searchedAt
                 self.scheduleExpiry()
-                let discovered = ContextClassifier.evaluate(places: places, userLocation: location).zones
+                let discovered = ContextClassifier.zones(for: places, around: location)
                 self.cache.removeAll { searchedAt.timeIntervalSince($0.fetchedAt) >= self.cacheLifetime ||
                     location.distance(from: $0.location) > 3_000 }
                 self.cache.append(CachedRegion(location: location, fetchedAt: searchedAt, zones: discovered))
@@ -477,7 +489,7 @@ final class ContextDetector {
                 self.publishedBounds = bounds
                 if let current = self.lastValidLocation, self.isUsable(current) {
                     if self.publishedSources != sources || previous != geometry.context(at: snapshot.point(for: current)) {
-                        // Traveling depends on speed, not on the map.
+                        // Driving depends on speed, not on the map.
                         if !self.highSpeed { self.transition.resetCandidate() }
                         self.lastProcessedFix = nil
                     }
@@ -556,7 +568,7 @@ final class ContextDetector {
             speed = nil
         }
         lastSpeedLocation = location
-        if let speed { highSpeed = speed > (highSpeed ? 30 * 0.44704 : ContextClassifier.travelingSpeedThreshold) }
+        if let speed { highSpeed = speed > (highSpeed ? ContextClassifier.drivingExitSpeed : ContextClassifier.drivingSpeedThreshold) }
         else if newSample { highSpeed = false }
 
         updateWeather(at: location)
@@ -580,6 +592,7 @@ final class ContextDetector {
         guard geographic != nil || highSpeed else {
             transition.resetCandidate()
             boundaryDistance = nil
+            weatherChangedWinner = false
             status = customOnlyGeometry ? "Nearby zones unavailable. Keeping the current music."
                 : "Loading nearby zones. Keeping the current music."
             return
@@ -590,11 +603,13 @@ final class ContextDetector {
         let weatherDisabled = ContextClassifier.weatherContext(for: latestWeather).map(disabledContexts.contains) ?? false
         let weatherScores = ContextClassifier.applyWeather(to: baseScores,
                                                            condition: highSpeed || weatherDisabled ? nil : latestWeather)
-        let debtFree = highSpeed ? MusicContext.traveling : (ContextClassifier.winner(of: weatherScores) ?? .traveling)
+        let speedContext: MusicContext? = highSpeed ? (disabledContexts.contains(.driving) ? .traveling : .driving) : nil
+        let debtFree: MusicContext = speedContext ?? ContextClassifier.winner(of: weatherScores) ?? .traveling
+        weatherChangedWinner = speedContext == nil && debtFree != ContextClassifier.winner(of: baseScores) ?? .traveling
         contextScores = Dictionary(uniqueKeysWithValues: weatherScores.map { context, score in
             (context, score * ContextClassifier.debtMultiplier(for: varietyEnabled ? debt(for: context) : 0))
         })
-        let observed = highSpeed ? MusicContext.traveling : (ContextClassifier.winner(of: contextScores) ?? .traveling)
+        let observed: MusicContext = speedContext ?? ContextClassifier.winner(of: contextScores) ?? .traveling
         lastDebtFreeWinner = debtFree
         musicReason = highSpeed ? "High-speed travel" :
             (varietyEnabled && observed != debtFree ? "Variety" :
@@ -627,7 +642,8 @@ final class ContextDetector {
                 ? "Entering \(observed.displayName). Keeping \(confirmedContext.displayName) briefly."
                 : "Entering \(observed.displayName). Confirming location."
         } else if observed == confirmedContext {
-            status = "In \(geographicContext?.displayName ?? observed.displayName)"
+            let area = observed == .driving ? observed : geographicContext ?? observed
+            status = area == .driving || area == .traveling ? area.displayName : "In \(area.displayName)"
         }
     }
 

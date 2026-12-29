@@ -8,11 +8,13 @@ struct MapDisc: View {
     let context: MusicContext
     let song: Song?
     let spinning: Bool
+    let ring: SongRing
     let action: () -> Void
 
     var body: some View {
         DiscButton(label: "Open map", value: context.displayName, action: action) { size in
             Cover(song: song, size: size, spinning: spinning)
+            ring.frame(width: size, height: size)
             ZoneMap(detector: detector, location: location, context: context)
                 .frame(width: size * Size.map / Size.record, height: size * Size.map / Size.record)
                 .clipShape(Circle())
@@ -24,6 +26,7 @@ struct MapDisc: View {
 struct BlankDisc: View {
     var song: Song?
     var spinning = false
+    var ring: SongRing?
     var onLocate: (() -> Void)?
     @Environment(\.palette) private var palette
 
@@ -40,6 +43,7 @@ struct BlankDisc: View {
         let unit = size / Size.record
         if let song {
             Cover(song: song, size: size, spinning: spinning)
+            ring.frame(width: size, height: size)
         } else {
             Circle().fill(palette.shade)
         }
@@ -49,6 +53,31 @@ struct BlankDisc: View {
         } else {
             Icon(.locate, size: 44).foregroundStyle(palette.ink)
         }
+    }
+}
+
+/// How far through the song, on the cover's rim. Observes the time itself so the map beside it stays still.
+struct SongRing: View {
+    let audio: AudioPlayerManager
+    let scrub: Scrub
+    private static let width: CGFloat = 4
+    @Environment(\.palette) private var palette
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.effectsEnabled) private var effectsEnabled
+
+    var body: some View {
+        let progress = Scrub.progress(scrub.time ?? audio.currentTime, of: audio.songLength)
+        let glides = scrub.time == nil && !reduceMotion && effectsEnabled
+        ZStack {
+            Circle().inset(by: Self.width / 2)
+                .stroke(palette.ground.opacity(0.5), lineWidth: Self.width)
+            Circle().inset(by: Self.width / 2)
+                .trim(from: 0, to: progress)
+                .stroke(palette.ink.opacity(0.6), style: StrokeStyle(lineWidth: Self.width, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+                .animation(glides ? .linear(duration: 0.5) : nil, value: progress)
+        }
+        .accessibilityHidden(true)
     }
 }
 

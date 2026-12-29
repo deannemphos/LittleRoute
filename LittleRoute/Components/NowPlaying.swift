@@ -1,7 +1,18 @@
 import SwiftUI
 
+/// The place a finger is holding on the track, or nil when the song runs by itself.
+@Observable
+final class Scrub {
+    var time: TimeInterval?
+
+    static func progress(_ time: TimeInterval, of duration: TimeInterval) -> Double {
+        duration > 0 ? min(1, max(0, time / duration)) : 0
+    }
+}
+
 struct NowPlaying: View {
     let audio: AudioPlayerManager
+    let scrub: Scrub
     let title: String
     let artist: String
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -15,7 +26,7 @@ struct NowPlaying: View {
                 HStack(spacing: 0) { shuffle; names.lineLimit(1); loop }
                     .padding(.horizontal, -Space.gutter)
             }
-            PlaybackProgress(audio: audio)
+            PlaybackProgress(audio: audio, scrub: scrub)
         }
     }
 
@@ -48,12 +59,12 @@ struct SubInk: ViewModifier {
 
 private struct PlaybackProgress: View {
     let audio: AudioPlayerManager
-    @State private var dragged: TimeInterval?
+    let scrub: Scrub
 
     var body: some View {
-        let time = dragged ?? min(audio.currentTime, audio.songLength)
+        let time = scrub.time ?? min(audio.currentTime, audio.songLength)
         VStack(spacing: 0) {
-            Scrubber(time: time, duration: audio.songLength, dragged: $dragged, onSeek: audio.seek)
+            Scrubber(time: time, duration: audio.songLength, scrub: scrub, onSeek: audio.seek)
                 .disabled(audio.songLength <= 0)
             HStack(alignment: .top, spacing: Space.s) {
                 Text(Self.clock(time)).type(.time).fixedSize()
@@ -66,7 +77,7 @@ private struct PlaybackProgress: View {
             }
             .frame(minHeight: Size.hit)
         }
-        .onChange(of: audio.currentSong?.songName) { dragged = nil }
+        .onChange(of: audio.currentSong?.songName) { scrub.time = nil }
     }
 
     static func clock(_ time: TimeInterval) -> String {
@@ -78,7 +89,7 @@ private struct PlaybackProgress: View {
 private struct Scrubber: View {
     let time: TimeInterval
     let duration: TimeInterval
-    @Binding var dragged: TimeInterval?
+    let scrub: Scrub
     let onSeek: (TimeInterval) -> Void
 
     private static let track: CGFloat = 4
@@ -90,14 +101,14 @@ private struct Scrubber: View {
     var body: some View {
         GeometryReader { proxy in
             let travel = max(1, proxy.size.width - Self.thumb)
-            let x = duration > 0 ? travel * min(1, max(0, time / duration)) : 0
+            let x = travel * Scrub.progress(time, of: duration)
             ZStack(alignment: .leading) {
                 Capsule().fill(palette.sub.opacity(0.35)).frame(height: Self.track)
                 Capsule().fill(palette.ink).frame(width: x + Self.thumb / 2, height: Self.track)
                 Circle().fill(palette.accent)
                     .frame(width: Self.thumb, height: Self.thumb)
-                    .scaleEffect(dragged == nil ? 1 : 1.5)
-                    .animation(reduceMotion ? nil : Motion.swell, value: dragged == nil)
+                    .scaleEffect(scrub.time == nil ? 1 : 1.5)
+                    .animation(reduceMotion ? nil : Motion.swell, value: scrub.time == nil)
                     .offset(x: x)
             }
             .animation(glides ? .linear(duration: 0.5) : nil, value: time)
@@ -121,17 +132,17 @@ private struct Scrubber: View {
         }
     }
 
-    private var glides: Bool { dragged == nil && !reduceMotion && effectsEnabled }
+    private var glides: Bool { scrub.time == nil && !reduceMotion && effectsEnabled }
 
     private func drag(over travel: CGFloat) -> some Gesture {
         func target(_ value: DragGesture.Value) -> TimeInterval {
             duration * min(1, max(0, (value.location.x - Self.thumb / 2) / travel))
         }
         return DragGesture(minimumDistance: 0)
-            .onChanged { dragged = target($0) }
+            .onChanged { scrub.time = target($0) }
             .onEnded {
                 onSeek(target($0))
-                dragged = nil
+                scrub.time = nil
             }
     }
 }

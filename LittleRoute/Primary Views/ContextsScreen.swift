@@ -135,10 +135,11 @@ struct SongContextCard: View {
 struct Tick: View {
     let isOn: Bool
     var size: CGFloat = 28
+    var rest: KeyPath<Palette, Color> = \.ground
     @Environment(\.palette) private var palette
 
     var body: some View {
-        Circle().fill(isOn ? palette.ink : palette.ground)
+        Circle().fill(isOn ? palette.ink : palette[keyPath: rest])
             .frame(width: size, height: size)
             .overlay { if isOn { Icon(.check, size: size > 28 ? 22 : 16).foregroundStyle(palette.ground) } }
             .accessibilityHidden(true)
