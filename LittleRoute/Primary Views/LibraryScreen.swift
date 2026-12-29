@@ -52,6 +52,7 @@ private struct LibraryContent: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.surface) private var surface
+    @Environment(\.edgePadding) private var edgePadding
     @Query private var songs: [Song]
     @State private var viewedID: Playlist.ID?
     @State private var collection = Collection.all
@@ -113,7 +114,11 @@ private struct LibraryContent: View {
             }
             .frame(maxWidth: .infinity)
         }
+        .safeAreaPadding(.trailing, edgePadding ?? 0)
         .ignoresSafeArea(.keyboard)
+        .overlay {
+            if edgePadding != nil { EdgeButtons { headerButtons(shown, isEmpty: library.isEmpty) } }
+        }
         .accessibilityElement(children: .contain)
         .accessibilityHidden(bubble != nil)
         .overlay { DragGhost(drag: drag) }
@@ -163,19 +168,7 @@ private struct LibraryContent: View {
     private func header(_ shown: [Song], isEmpty: Bool) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             ScreenHeader(onBack: back) {
-                if !storeHealth.isDegraded {
-                    IconButton(icon: searchInput == nil ? .search : .close,
-                               label: searchInput == nil ? "Search" : "Close search") {
-                        searchInput = searchInput == nil ? "" : nil
-                        searching = searchInput != nil
-                    }
-                    filterMenu
-                    IconButton(icon: .contexts, label: "Edit contexts") {
-                        path.append(.contexts(shown.map(\.persistentModelID), selected: album != nil))
-                    }
-                    .disabled(shown.isEmpty || audio.isImporting)
-                    addMenu(isEmpty: isEmpty)
-                }
+                if edgePadding == nil { headerButtons(shown, isEmpty: isEmpty) }
             }
             Group {
                 if storeHealth.isDegraded {
@@ -199,6 +192,23 @@ private struct LibraryContent: View {
                         .padding(.horizontal, Space.margin)
                 }
             }
+        }
+    }
+
+    @ViewBuilder
+    private func headerButtons(_ shown: [Song], isEmpty: Bool) -> some View {
+        if !storeHealth.isDegraded {
+            IconButton(icon: searchInput == nil ? .search : .close,
+                       label: searchInput == nil ? "Search" : "Close search") {
+                searchInput = searchInput == nil ? "" : nil
+                searching = searchInput != nil
+            }
+            filterMenu
+            IconButton(icon: .contexts, label: "Edit contexts") {
+                path.append(.contexts(shown.map(\.persistentModelID), selected: album != nil))
+            }
+            .disabled(shown.isEmpty || audio.isImporting)
+            addMenu(isEmpty: isEmpty)
         }
     }
 
@@ -226,6 +236,7 @@ private struct LibraryContent: View {
             Icon(.add)
                 .foregroundStyle(Palette.paper.ink)
                 .frame(width: Size.hit, height: Size.hit)
+                .modifier(ButtonFill())
                 .contentShape(Rectangle())
         }
         .opacity(audio.isImporting ? 0.4 : 1)
@@ -254,6 +265,7 @@ private struct LibraryContent: View {
             Icon(.filter)
                 .foregroundStyle(Palette.paper.ink)
                 .frame(width: Size.hit, height: Size.hit)
+                .modifier(ButtonFill())
                 .contentShape(Rectangle())
         }
         .accessibilityLabel("Filter and sort")

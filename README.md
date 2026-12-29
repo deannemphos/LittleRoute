@@ -37,9 +37,12 @@ icons and palettes come from `storageKey`.
 
 The map sits on the spinning cover, with the character at its centre and an icon in each
 zone that has room; tap it for the full map. Before location is
-allowed a pin takes its place and asks. The track slides under a fixed playhead; drag it to
-seek, faster the further the finger moves away. The cover's rim shows the whole song.
+allowed a pin takes its place and asks. Tap or drag anywhere on
+the progress bar to seek. The cover's rim shows the whole song too.
 The row under it names the playback device and opens the system route picker.
+
+On an open iPhone Duo the queue stays in the left third of the player. Settings, Library
+and the library's own buttons stack on the right edge instead. Other screens are unchanged.
 
 In Library, hold a song and drag it to a bubble to add that context. Tap a bubble
 to go inside. There, play starts that context and holds it, and double-tapping a song or

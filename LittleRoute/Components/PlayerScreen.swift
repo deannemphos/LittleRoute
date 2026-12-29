@@ -14,6 +14,7 @@ struct PlayerScreen<Disc: View, Deck: View>: View {
     @ViewBuilder let deck: (CGFloat?) -> Deck
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.isDuo) private var isDuo
 
     var body: some View {
         let palette = context.palette
@@ -22,7 +23,7 @@ struct PlayerScreen<Disc: View, Deck: View>: View {
             : AnyLayout(VStackLayout(alignment: .leading, spacing: Space.s))
         VStack(spacing: 0) {
             ZStack(alignment: .top) {
-                disc.padding(.top, Space.xs)
+                disc.padding(.top, isDuo ? Space.xl : Space.xs)
                 HStack(alignment: .top) {
                     corner {
                         if let pose { Character(pose: pose) }
