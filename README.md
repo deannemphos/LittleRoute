@@ -146,7 +146,7 @@ can replace the library's copy from the results, keeping its contexts. Library d
 Search and title/artist sorting do not filter the playback library.
 
 Tap a song to play it; that holds the context, even after a relaunch, until you press the
-lock on the player or unlock it in Settings or the full map (`ContextHold.swift`). Rewind restarts a song after its first three seconds. Recent keeps the last 50 plays locally and can be cleared. Shuffle defers
+lock on the player or unlock it in Settings or the full map (`ContextHold.swift`). Rewind restarts a song after its first three seconds. Recent keeps the last 50 plays locally and can be cleared. Shuffle is on each time the app opens, and defers
 recently played tracks. Use Songs by context on the map to check matches
 without changing the queue.
 
