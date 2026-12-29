@@ -14,7 +14,7 @@ extension Song {
 @Observable
 class AudioPlayerManager: NSObject, AVAudioPlayerDelegate {
     var isPaused = true
-    var isShuffled = false
+    var isShuffled = true
     var songLength: TimeInterval = 0
     var currentTime: TimeInterval = 0
     var currentContext: MusicContext = .all

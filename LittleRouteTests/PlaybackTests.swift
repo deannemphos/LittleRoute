@@ -364,6 +364,10 @@ struct PlaybackTests {
         #expect(ListeningHistory(store: store).favorites == ["a"])
     }
 
+    @Test func shuffleIsOnByDefault() {
+        #expect(AudioPlayerManager(managesSystemAudio: false).isShuffled)
+    }
+
     @Test func shuffleRoundTripsAndActuallyReorders() {
         let library = songs("s1", "s2", "s3", "s4", "s5", "s6", "s7", "s8")
         let manager = manager(loading: library)
