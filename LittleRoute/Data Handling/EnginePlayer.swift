@@ -19,6 +19,20 @@ protocol SongPlayer: AnyObject {
 
 extension AVAudioPlayer: SongPlayer {}
 
+/// Turns raw loudness into 0...1, measured against the loudest and quietest recent moments,
+/// so quiet and loud songs pulse alike.
+struct PulseLevel {
+    private var low = 0.0
+    private var high = 0.0
+
+    mutating func update(_ loudness: Double) -> Double {
+        let drift = (high - low) * 0.02
+        high = max(loudness, high - drift)
+        low = min(loudness, low + drift)
+        return (loudness - low) / max(high - low, 0.01)
+    }
+}
+
 /// The shared audio engine and its equalizer.
 @MainActor
 @Observable
@@ -29,6 +43,23 @@ final class AudioGraph {
     static let gainsDefaultsKey = "equalizerGains"
 
     private(set) var gains: [Float]
+    /// How loud the music is right now, from 0 to 1. Stays 0 unless `isMetering`.
+    private(set) var level = 0.0
+    @ObservationIgnored private var pulse = PulseLevel()
+
+    /// Turn on only while something shows `level`.
+    @ObservationIgnored var isMetering = false {
+        didSet {
+            guard isMetering != oldValue else { return }
+            if isMetering {
+                pulse = PulseLevel()
+                if let nodes { installMeter(on: nodes.eq) }
+            } else {
+                nodes?.eq.removeTap(onBus: 0)
+                level = 0
+            }
+        }
+    }
 
     @ObservationIgnored private var nodes: (engine: AVAudioEngine, input: AVAudioMixerNode, eq: AVAudioUnitEQ)?
     @ObservationIgnored private var gainWrite: Task<Void, Never>?
@@ -79,6 +110,33 @@ final class AudioGraph {
         if eq.bypass != neutral { eq.bypass = neutral }
     }
 
+    // MARK: Level
+
+    private func installMeter(on eq: AVAudioUnitEQ) {
+        eq.installTap(onBus: 0, bufferSize: 2_048, format: nil, block: Self.meter(for: self))
+    }
+
+    // Called on an audio thread.
+    nonisolated private static func meter(for graph: AudioGraph) -> AVAudioNodeTapBlock {
+        { [weak graph] buffer, _ in
+            let loudness = loudness(of: buffer)
+            Task { @MainActor [weak graph] in
+                guard let graph, graph.isMetering else { return }
+                graph.level = graph.pulse.update(loudness)
+            }
+        }
+    }
+
+    nonisolated static func loudness(of buffer: AVAudioPCMBuffer) -> Double {
+        guard let channels = buffer.floatChannelData, buffer.frameLength > 0 else { return 0 }
+        let count = Int(buffer.format.channelCount), frames = Int(buffer.frameLength)
+        var sum: Float = 0
+        for channel in 0..<count {
+            for frame in 0..<frames { sum += channels[channel][frame] * channels[channel][frame] }
+        }
+        return Double((sum / Float(count * frames)).squareRoot())
+    }
+
     // MARK: Engine
 
     var engine: AVAudioEngine? { nodes?.engine }
@@ -101,6 +159,7 @@ final class AudioGraph {
         engine.connect(eq, to: engine.mainMixerNode, format: Self.format)
         let built = (engine: engine, input: input, eq: eq)
         nodes = built
+        if isMetering { installMeter(on: eq) }
         return built
     }
 

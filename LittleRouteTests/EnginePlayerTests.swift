@@ -103,6 +103,26 @@ struct EnginePlayerTests {
         #expect(player.currentTime >= 2 && player.currentTime < 4)
     }
 
+    @Test func meteringFollowsTheMusicAndResetsWhenTurnedOff() async throws {
+        let fixture = try EngineFixture()
+        defer { fixture.cleanup() }
+        let url = fixture.music.appendingPathComponent("loud.wav")
+        try PlaybackAudioFixture.wav(sample: 16_000).write(to: url)
+        let player = try EnginePlayer(url: url)
+        #expect(player.prepareToPlay())
+        let graph = AudioGraph.shared
+        defer {
+            graph.isMetering = false
+            player.stop()
+        }
+        graph.isMetering = true
+        #expect(player.play())
+        try await waitUntil { graph.level > 0 }
+        #expect(graph.level > 0 && graph.level <= 1)
+        graph.isMetering = false
+        #expect(graph.level == 0)
+    }
+
     @Test func losingTheEngineKeepsThePositionWithoutOvershooting() async throws {
         let fixture = try EngineFixture()
         defer { fixture.cleanup() }

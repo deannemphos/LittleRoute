@@ -27,6 +27,7 @@ private struct PlaybackSettingsView: View {
     @AppStorage("lowEnergy") private var lowEnergy = false
     @AppStorage(Surface.glassKey) private var liquidGlass = false
     @AppStorage(BackgroundStyle.key) private var backgroundStyle = BackgroundStyle.original
+    @AppStorage(PulseRing.key) private var pulsesWithMusic = true
     @AppStorage("zoneDwell") private var dwell = 30.0
     @AppStorage("musicTransition") private var transition = MusicTransition.fade
     @AppStorage(ContextHold.key) private var contextLocked = false
@@ -49,6 +50,8 @@ private struct PlaybackSettingsView: View {
                         ForEach(BackgroundStyle.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                     }
                     .sensoryFeedback(.selection, trigger: backgroundStyle)
+                    Toggle("Pulse with Music", isOn: $pulsesWithMusic)
+                        .sensoryFeedback(.selection, trigger: pulsesWithMusic)
                     Menu {
                         ForEach([15, 30, 45, 60, 90], id: \.self) { minutes in
                             Button("\(minutes) minutes") { player.setSleepTimer(minutes: minutes) }
@@ -65,7 +68,7 @@ private struct PlaybackSettingsView: View {
                     }
                     .sensoryFeedback(.selection, trigger: player.sleepTimerEnd)
                 } footer: {
-                    Text("3D backgrounds cover All, Restaurants, Home, Work and Towns. Other contexts keep the original.")
+                    Text("3D backgrounds cover All, Restaurants, Home, Work and Towns. Other contexts keep the original. Pulse with Music outlines the circle on the playback bar and moves it with the sound.")
                 }
                 .paperRows()
                 Section {

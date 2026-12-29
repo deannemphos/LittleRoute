@@ -69,6 +69,10 @@ Liquid Glass in Settings switches every filled control between solid, the defaul
 and glass (`Design/Surface.swift`). The Contexts selection panel is always glass.
 Reduce Transparency, Low Energy and Low Power Mode keep everything solid.
 
+Pulse with Music in Settings shows an outline around the playback bar's circle that grows by
+up to 20% with the loudness of the music. It stays still with Reduce Motion, Low Energy or
+Low Power Mode.
+
 Background in Settings picks the original art, flat 3D models, or the same models with
 grease pencil outlines. Only the five watercolor contexts have 3D versions. The models are in
 `art/backgrounds/backgrounds.blend`, which `build.py` beside it generates and renders:
