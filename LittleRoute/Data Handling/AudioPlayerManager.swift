@@ -924,10 +924,19 @@ class AudioPlayerManager: NSObject, AVAudioPlayerDelegate {
             .appendingPathComponent("Music", isDirectory: true)
     }
 
+    /// The file types that can be imported, all of which iOS can decode.
+    nonisolated static let audioExtensions = ["mp3", "m4a", "aac", "wav", "aif", "aiff", "aifc", "flac", "caf"]
+
+    /// The song's file, whichever type it is. A missing file gets an MP3 URL.
     nonisolated static func importedURL(named name: String, in directory: URL) -> URL? {
+        let urls = audioExtensions.compactMap { importedURL(named: name, type: $0, in: directory) }
+        return urls.first { FileManager.default.fileExists(atPath: $0.path) } ?? urls.first
+    }
+
+    nonisolated private static func importedURL(named name: String, type: String, in directory: URL) -> URL? {
         guard !name.isEmpty, name != ".", name != "..",
               !name.contains("/"), !name.contains("\\"), !name.contains("\0") else { return nil }
-        return directory.appendingPathComponent("\(name).mp3")
+        return directory.appendingPathComponent("\(name).\(type)")
     }
 
     nonisolated private static func bundledURL(named name: String) -> URL? {
@@ -1099,10 +1108,13 @@ class AudioPlayerManager: NSObject, AVAudioPlayerDelegate {
                                                       reason: reason, source: source))
                 }
                 let name = source.deletingPathExtension().lastPathComponent
-                guard source.pathExtension.lowercased() == "mp3",
-                      let destination = Self.importedURL(named: name, in: musicDirectory) else {
-                    summary.fail("\(source.lastPathComponent): Choose an MP3 with a valid filename.")
-                    leaveOut(source.pathExtension.lowercased() == "mp3" ? "Name can't be used" : "Not an MP3")
+                let type = source.pathExtension.lowercased()
+                let isSupported = Self.audioExtensions.contains(type)
+                guard isSupported,
+                      let destination = Self.importedURL(named: name, type: type, in: musicDirectory),
+                      let current = Self.importedURL(named: name, in: musicDirectory) else {
+                    summary.fail("\(source.lastPathComponent): Choose a supported audio file with a valid filename.")
+                    leaveOut(isSupported ? "Name can't be used" : "File type not supported")
                     continue
                 }
                 let key = name.folding(options: .caseInsensitive, locale: nil)
@@ -1112,13 +1124,13 @@ class AudioPlayerManager: NSObject, AVAudioPlayerDelegate {
                     continue
                 }
                 let existing = byName[name]
-                let staged = musicDirectory.appendingPathComponent(".import-\(UUID().uuidString).mp3")
+                let staged = musicDirectory.appendingPathComponent(".import-\(UUID().uuidString).\(type)")
                 var backup: URL?
                 var installed = false
                 do {
                     let skipExisting = existing?.isImported == true && !replacingExisting
                     guard let metadata = try await Self.stage(source, as: staged, name: name,
-                                                              skipIfPresent: skipExisting ? destination : nil) else {
+                                                              skipIfPresent: skipExisting ? current : nil) else {
                         summary.skipped += 1
                         leaveOut("Already here", .duplicate, name: existing?.title)
                         continue
@@ -1142,6 +1154,8 @@ class AudioPlayerManager: NSObject, AVAudioPlayerDelegate {
                     session.added.append(.init(name: name, title: song.title, artist: song.artist ?? "Unknown artist"))
                     if existing == nil { summary.imported += 1 } else { summary.replaced += 1 }
                     if let backup { Self.removeFile(backup, notes: &summary.notes) }
+                    // A replacement of another type doesn't overwrite the old file.
+                    if current != destination { Self.removeFile(current, notes: &summary.notes) }
                     if let warning = metadata.warning, !summary.notes.contains(warning) { summary.notes.append(warning) }
                 } catch {
                     let message = "\(name): \(error.localizedDescription) Try importing again."

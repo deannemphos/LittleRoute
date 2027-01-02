@@ -8,7 +8,7 @@ enum Route: Hashable {
     case playlistSongs(Playlist.ID)
 }
 
-/// Opens the system file picker for MP3s from any page of a `RouteStack`.
+/// Opens the system file picker for audio files from any page of a `RouteStack`.
 @MainActor
 @Observable
 final class MusicPicker {
@@ -33,6 +33,10 @@ struct RouteStack<Root: View>: View {
     @Environment(\.modelStoreHealth) private var storeHealth
     @State private var picker = MusicPicker()
 
+    private static var audioTypes: [UTType] {
+        AudioPlayerManager.audioExtensions.compactMap { UTType(filenameExtension: $0) }
+    }
+
     var body: some View {
         NavigationStack(path: $path) {
             root.navigationDestination(for: Route.self) { route in
@@ -46,7 +50,7 @@ struct RouteStack<Root: View>: View {
             }
         }
         .environment(\.musicPicker, picker)
-        .fileImporter(isPresented: $picker.isPresented, allowedContentTypes: [.mp3], allowsMultipleSelection: true) { result in
+        .fileImporter(isPresented: $picker.isPresented, allowedContentTypes: Self.audioTypes, allowsMultipleSelection: true) { result in
             switch result {
             case .success(let urls):
                 guard !storeHealth.isDegraded else { return }

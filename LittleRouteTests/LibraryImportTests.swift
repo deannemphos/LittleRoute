@@ -115,6 +115,38 @@ struct LibraryImportTests {
         #expect(manager.importReport?.contains("0 failed") == true)
     }
 
+    @Test func importsOtherAudioTypesUnderTheirOwnExtension() async throws {
+        let fixture = try ImportFixture()
+        let manager = fixture.manager()
+        defer { fixture.cleanup(manager) }
+        let source = try fixture.source("track.WAV", data: PlaybackAudioFixture.wav())
+        await manager.importSongs(from: [source], modelContext: fixture.context)
+        let song = try #require(try fixture.storedSongs().first)
+        #expect(song.songName == "track")
+        #expect(AudioPlayerManager.url(for: song, in: fixture.music)?.lastPathComponent == "track.wav")
+        #expect(manager.currentSong?.songName == "track")
+        #expect(manager.songLength > 0)
+        #expect(manager.deleteImportedSong(song, modelContext: fixture.context))
+        #expect(try FileManager.default.contentsOfDirectory(atPath: fixture.music.path).isEmpty)
+    }
+
+    @Test(arguments: [false, true])
+    func replacingWithAnotherTypeLeavesOneFile(failingSave: Bool) async throws {
+        let fixture = try ImportFixture()
+        let manager = fixture.manager(failingSave: failingSave)
+        defer { fixture.cleanup(manager) }
+        _ = try fixture.seed()
+        let original = fixture.music.appendingPathComponent("track.mp3")
+        try PlaybackAudioFixture.mp3().write(to: original)
+        let source = try fixture.source("track.wav", data: PlaybackAudioFixture.wav())
+        await manager.importSongs(from: [source], modelContext: fixture.context)
+        #expect(manager.importSession?.issues.map(\.reason) == ["Already here"])
+        await manager.importSongs(from: [source], modelContext: fixture.context, replacingExisting: true)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: fixture.music.path)
+                == [failingSave ? "track.mp3" : "track.wav"])
+        #expect(try fixture.storedSongs().count == 1)
+    }
+
     @Test func duplicateSkipsWithoutChangingFileTagsOrUnrelatedEdits() async throws {
         let fixture = try ImportFixture()
         let manager = fixture.manager()
@@ -467,7 +499,7 @@ struct ImportSessionTests {
         defer { fixture.cleanup(manager) }
         _ = try fixture.seed("Slow Ferry")
         try PlaybackAudioFixture.mp3().write(to: fixture.music.appendingPathComponent("Slow Ferry.mp3"))
-        let files = [try fixture.source("Low Cloud Hotel.mp3"), try fixture.source("Harbour demo.wav"),
+        let files = [try fixture.source("Low Cloud Hotel.mp3"), try fixture.source("Harbour demo.wma"),
                      try fixture.source("Slow Ferry.mp3"), try fixture.source("static.mp3", data: Data("noise".utf8)),
                      try fixture.source("Third Encore.mp3")]
         await manager.importSongs(from: files, modelContext: fixture.context)
@@ -475,8 +507,8 @@ struct ImportSessionTests {
         #expect(session.isFinished && session.done == 5 && session.total == 5 && session.progress == 1)
         #expect(session.added.map(\.name) == ["Low Cloud Hotel", "Third Encore"])
         #expect(session.added.last?.artist == "Unknown Artist")
-        #expect(session.issues.map(\.name) == ["Harbour demo.wav", "Original title", "static.mp3"])
-        #expect(session.issues.map(\.reason) == ["Not an MP3", "Already here", "Can't be played"])
+        #expect(session.issues.map(\.name) == ["Harbour demo.wma", "Original title", "static.mp3"])
+        #expect(session.issues.map(\.reason) == ["File type not supported", "Already here", "Can't be played"])
         #expect(session.issues.map(\.kind) == [.failed, .duplicate, .failed])
         manager.clearImportSession()
         #expect(manager.importSession == nil)

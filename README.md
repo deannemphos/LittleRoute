@@ -103,7 +103,7 @@ MapKit may omit places. Ground outside the loaded core is unknown, not a confirm
 Traveling zone. Sub-mesh islands may be missed; synthetic reference fixtures are
 checked outside a 20 m boundary-ambiguity band.
 
-**Adaptation is opt-in.** Import MP3s before enabling location in the player or
+**Adaptation is opt-in.** Import music before enabling location in the player or
 Settings. Manual selection locks the context until you unlock it. Tracking
 stops while locked or without music. After a minute paused outside the map,
 settings or context details, tracking sleeps until needed. Background tracking
@@ -148,7 +148,7 @@ switching or finishing the current song. Launch restores a matching saved
 position without starting playback. The lock screen shows the song's cover. After a media
 services reset the song returns paused where it was.
 
-MP3 imports have cancellation, progress and per-file results, serialized updates, staged file
+Imports accept MP3, M4A, AAC, WAV, AIFF, FLAC and CAF files. They have cancellation, progress and per-file results, serialized updates, staged file
 replacement and save-failure compensation. `ImportSession` publishes them. A skipped duplicate
 can replace the library's copy from the results, keeping its contexts. Library deletion requires confirmation.
 Search and title/artist sorting do not filter the playback library.
