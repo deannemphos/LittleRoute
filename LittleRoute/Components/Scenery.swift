@@ -22,15 +22,68 @@ enum BackgroundStyle: String, CaseIterable {
 struct Backdrop: View {
     let context: MusicContext
     @AppStorage(BackgroundStyle.key) private var style = BackgroundStyle.original
+    @AppStorage(PulseRing.key) private var pulsesWithMusic = true
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.effectsEnabled) private var effectsEnabled
 
     var body: some View {
+        let asset = style.asset(for: context)
         Color.clear
             .overlay {
-                Image(style.asset(for: context)).resizable().scaledToFill()
+                Image(asset).resizable().scaledToFill()
+                    .overlay {
+                        if pulsesWithMusic && !reduceMotion && effectsEnabled { Glow(background: asset) }
+                    }
             }
             .clipped()
             .allowsHitTesting(false)
             .accessibilityHidden(true)
+    }
+}
+
+/// Bright cutouts of the background's lit areas, laid exactly over them.
+struct Glow: View {
+    enum Part: String, CaseIterable {
+        /// Fades in with the music.
+        case glow
+        /// Grows with the music. Only the radio's speaker.
+        case swell
+
+        func asset(for background: String) -> String {
+            background.replacingOccurrences(of: "background", with: rawValue)
+        }
+    }
+
+    let background: String
+
+    var body: some View {
+        GeometryReader { proxy in
+            ForEach(Part.allCases, id: \.self) { part in
+                let asset = part.asset(for: background)
+                if let frame = GlowFrames.all[asset] {
+                    Cutout(asset: asset, part: part)
+                        .frame(width: frame.width * proxy.size.width, height: frame.height * proxy.size.height)
+                        .position(x: frame.midX * proxy.size.width, y: frame.midY * proxy.size.height)
+                }
+            }
+        }
+    }
+
+    /// The only view here that reads the level, so nothing else updates with it.
+    private struct Cutout: View {
+        static let brightness = 0.8
+        static let growth = 0.06
+
+        let asset: String
+        let part: Part
+        private let graph = AudioGraph.shared
+
+        var body: some View {
+            Image(asset).resizable()
+                .scaleEffect(part == .swell ? 1 + Self.growth * graph.level : 1)
+                .opacity(part == .glow ? Self.brightness * graph.level : 1)
+                .animation(.linear(duration: 0.08), value: graph.level)
+        }
     }
 }
 

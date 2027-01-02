@@ -68,7 +68,7 @@ private struct PlaybackSettingsView: View {
                     }
                     .sensoryFeedback(.selection, trigger: player.sleepTimerEnd)
                 } footer: {
-                    Text("3D backgrounds cover All, Restaurants, Home, Work and Towns. Other contexts keep the original. Pulse with Music outlines the circle on the playback bar and moves it with the sound.")
+                    Text("3D backgrounds cover All, Restaurants, Home, Work and Towns. Other contexts keep the original. Pulse with Music outlines the circle on the playback bar and moves it with the sound, along with the lights in the background.")
                 }
                 .paperRows()
                 Section {
