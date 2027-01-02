@@ -10,9 +10,9 @@ struct WelcomeScreen: View {
             BlankDisc()
         } deck: { height in
             NoteDeck(height: height) {
-                Text("Add your MP3s").type(.display).accessibilityAddTraits(.isHeader)
+                Text("Add your music").type(.display).accessibilityAddTraits(.isHeader)
             } square: {
-                ActionSquare(icon: .add, label: "Choose MP3s from Files", primary: true, action: musicPicker.open)
+                ActionSquare(icon: .add, label: "Choose music from Files", primary: true, action: musicPicker.open)
                     .disabled(AudioPlayerManager.shared.isImporting)
                     .accessibilityIdentifier("firstImport")
             }

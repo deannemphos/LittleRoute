@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-/// A round album cover, read from the MP3. Songs without one share the placeholder covers.
+/// A round album cover, read from the audio file. Songs without one share the placeholder covers.
 struct Cover: View {
     private let songName: String?
     private let isImported: Bool

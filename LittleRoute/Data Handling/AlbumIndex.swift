@@ -57,7 +57,9 @@ actor AlbumIndex {
             return value
         }
         guard let title = try await text(.commonIdentifierAlbumName) else { return .unknown }
-        if let artist = try await text(.id3MetadataBand) { return LibraryAlbum(title: title, artist: artist) }
+        for albumArtist in [AVMetadataIdentifier.id3MetadataBand, .iTunesMetadataAlbumArtist] {
+            if let artist = try await text(albumArtist) { return LibraryAlbum(title: title, artist: artist) }
+        }
         return try await LibraryAlbum(title: title, artist: text(.commonIdentifierArtist))
     }
 }

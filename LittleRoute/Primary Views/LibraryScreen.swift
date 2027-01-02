@@ -312,7 +312,7 @@ private struct LibraryContent: View {
                 LazyVStack(spacing: 0) {
                     if imported.isEmpty && !audio.isImporting {
                         SquareRow {
-                            ActionSquare(icon: .add, label: "Choose MP3s from Files", primary: true, action: musicPicker.open)
+                            ActionSquare(icon: .add, label: "Choose music from Files", primary: true, action: musicPicker.open)
                                 .squareSpan(3)
                         }
                     } else if shown.isEmpty && !imported.isEmpty {

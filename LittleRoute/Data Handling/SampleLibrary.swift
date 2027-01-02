@@ -63,7 +63,7 @@ enum SampleLibrary {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             let songs = titles.map { folder.appendingPathComponent("\($0).mp3") }
             for song in songs { try silence(seconds: 180).write(to: song) }
-            let other = folder.appendingPathComponent("Harbour demo.wav")
+            let other = folder.appendingPathComponent("Harbour demo.wma")
             try Data().write(to: other)
             await audio.importSongs(from: [other] + songs, modelContext: modelContext)
         } catch {

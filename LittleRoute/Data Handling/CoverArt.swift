@@ -4,7 +4,7 @@ import MediaPlayer
 import UIKit
 import os
 
-/// Album art read from the MP3, and the placeholder covers for songs without any.
+/// Album art read from the audio file, and the placeholder covers for songs without any.
 enum CoverArt {
     private static let placeholders = ["ferry", "gravel", "harbor", "nightbus", "orchard",
                                        "peach", "postcard", "static", "sundial", "tidewater"]

@@ -6,7 +6,7 @@ import AVFoundation
 final class Song {
     var title: String
 
-    // The mp3's file name without its extension. Inserting a duplicate updates the existing row.
+    // The audio file's name without its extension. Inserting a duplicate updates the existing row.
     @Attribute(.unique) var songName: String
     var artist: String? = nil
 
