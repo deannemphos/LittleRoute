@@ -64,7 +64,7 @@ private struct PlaybackProgress: View {
     var body: some View {
         let time = scrub.time ?? min(audio.currentTime, audio.songLength)
         VStack(spacing: 0) {
-            Scrubber(time: time, duration: audio.songLength, scrub: scrub, onSeek: audio.seek)
+            Scrubber(time: time, duration: audio.songLength, isPlaying: !audio.isPaused, scrub: scrub, onSeek: audio.seek)
                 .disabled(audio.songLength <= 0)
             HStack(alignment: .top, spacing: Space.s) {
                 Text(Self.clock(time)).type(.time).fixedSize()
@@ -85,15 +85,49 @@ private struct PlaybackProgress: View {
     }
 }
 
+/// An outline around the scrubber's thumb that grows by up to a fifth with the music.
+struct PulseRing: View {
+    static let key = "pulsesWithMusic"
+    static let growth = 0.2
+
+    let isPlaying: Bool
+    let size: CGFloat
+    private let graph = AudioGraph.shared
+    @Environment(\.palette) private var palette
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.effectsEnabled) private var effectsEnabled
+    @Environment(\.scenePhase) private var scenePhase
+
+    init(isPlaying: Bool, size: CGFloat) {
+        self.isPlaying = isPlaying
+        self.size = size
+    }
+
+    private var pulses: Bool { isPlaying && !reduceMotion && effectsEnabled && scenePhase == .active }
+
+    var body: some View {
+        Circle().strokeBorder(palette.accent, lineWidth: 2)
+            .frame(width: size, height: size)
+            .scaleEffect(1 + Self.growth * graph.level)
+            .animation(reduceMotion ? nil : .linear(duration: 0.08), value: graph.level)
+            .onAppear { graph.isMetering = pulses }
+            .onChange(of: pulses) { graph.isMetering = pulses }
+            .onDisappear { graph.isMetering = false }
+    }
+}
+
 /// A thin bar that fills from the left, with a round thumb. Tap or drag anywhere on it to seek.
 private struct Scrubber: View {
     let time: TimeInterval
     let duration: TimeInterval
+    let isPlaying: Bool
     let scrub: Scrub
     let onSeek: (TimeInterval) -> Void
 
     private static let track: CGFloat = 4
     private static let thumb: CGFloat = 12
+    private static let ring: CGFloat = 20
+    @AppStorage(PulseRing.key) private var pulsesWithMusic = true
     @Environment(\.palette) private var palette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.effectsEnabled) private var effectsEnabled
@@ -107,6 +141,7 @@ private struct Scrubber: View {
                 Capsule().fill(palette.ink).frame(width: x + Self.thumb / 2, height: Self.track)
                 Circle().fill(palette.accent)
                     .frame(width: Self.thumb, height: Self.thumb)
+                    .overlay { if pulsesWithMusic { PulseRing(isPlaying: isPlaying, size: Self.ring) } }
                     .scaleEffect(scrub.time == nil ? 1 : 1.5)
                     .animation(reduceMotion ? nil : Motion.swell, value: scrub.time == nil)
                     .offset(x: x)

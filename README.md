@@ -69,11 +69,19 @@ Liquid Glass in Settings switches every filled control between solid, the defaul
 and glass (`Design/Surface.swift`). The Contexts selection panel is always glass.
 Reduce Transparency, Low Energy and Low Power Mode keep everything solid.
 
+Pulse with Music in Settings shows an outline around the playback bar's circle that grows by
+up to 20% with the loudness of the music. The lights in the background brighten with it, and the
+radio's speaker swells by up to 6%. All of it stays still with Reduce Motion, Low Energy or
+Low Power Mode.
+
 Background in Settings picks the original art, flat 3D models, or the same models with
 grease pencil outlines. Only the five watercolor contexts have 3D versions. The models are in
 `art/backgrounds/backgrounds.blend`, which `build.py` beside it generates and renders:
 `blender -b --factory-startup -P art/backgrounds/build.py` (Blender 4.5). It overwrites edits
 made in the `.blend`.
+
+The bright cutouts for Pulse with Music come from `art/backgrounds/glow.py`, run the same way. Run it
+again after changing any background.
 
 [Plus Jakarta Sans](https://github.com/google/fonts/tree/main/ofl/plusjakartasans)
 is bundled under the [SIL Open Font License](LittleRoute/PlusJakartaSans-OFL.txt).
